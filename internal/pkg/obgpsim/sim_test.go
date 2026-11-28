@@ -983,3 +983,20 @@ func TestALinkUpAtRestChangesNoOtherExport(t *testing.T) {
 		}
 	}
 }
+
+// A router that sends a neighbor a withdrawal, because its export to it
+// names the neighbor, has no path for that neighbor's packets: forwarding
+// by ingress takes only a path the router sent, as the lab reads it from
+// the Adj-RIB-Out.
+func TestIngressTakesOnlyAPathSent(t *testing.T) {
+	PerNeighbor = true
+	defer func() { PerNeighbor = false }()
+	for _, inst := range Instances(familyNamed("link-down"), 4, []int64{1, 2, 3}) {
+		results, _ := Check(&inst, OBGP)
+		for i, in := range results[OBGP].Ingress {
+			for j, h := range in {
+				assert.NotContains(t, h.Path, AS(j), "router %d forwards packets from %d on a path through it", i, j)
+			}
+		}
+	}
+}

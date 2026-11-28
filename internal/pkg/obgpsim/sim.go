@@ -454,8 +454,8 @@ func (n *network) ingress(i int) map[int]Hop {
 			continue
 		}
 		p := n.exportTo(i, j)
-		if p == nil || p.IsWithdraw {
-			continue
+		if p == nil || p.IsWithdraw || n.offerEBGP(i, j, p) == nil {
+			continue // only on a path i sent j, as the lab reads the Adj-RIB-Out
 		}
 		out[j] = Hop{flat(p), n.nexthop(i, p)}
 		if n.routeServer(j) {

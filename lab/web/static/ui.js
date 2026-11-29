@@ -804,3 +804,21 @@ document.addEventListener("DOMContentLoaded", () => {
   addEventListener("DOMContentLoaded", local);
   document.addEventListener("htmx:afterSwap", local);
 })();
+// On a phone the logo opens the stages in a panel at the side, at once, without a transition.
+// It closes by the logo, a tap beside it, Escape or a stage chosen.
+const stagesMenu = (open) => {
+  const menu = document.getElementById("stages-menu");
+  if (!menu) return;
+  menu.hidden = !open;
+  document.querySelectorAll("[data-stages-toggle]").forEach((b) => b.setAttribute("aria-expanded", open));
+  if (open) (menu.querySelector("[aria-current]") || menu.querySelector("a"))?.focus();
+};
+document.addEventListener("click", (e) => {
+  if (e.target.closest?.("[data-stages-toggle]")) stagesMenu(document.getElementById("stages-menu")?.hidden);
+  else if (e.target.closest?.("[data-stages-close], #stages-menu a")) stagesMenu(false);
+});
+document.addEventListener("keydown", (e) => {
+  if (e.key !== "Escape" || document.getElementById("stages-menu")?.hidden !== false) return;
+  stagesMenu(false);
+  document.querySelector("[data-stages-toggle]")?.focus();
+});

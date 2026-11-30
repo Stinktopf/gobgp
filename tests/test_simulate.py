@@ -522,19 +522,41 @@ def test_graceful_restart_keeps_stale_routes_on_both_sides(monkeypatch):
     soon = play([announce, stable, {"down": {"link": "r0-r1", "mode": "cut"}}, {"wait": 5}, {"up": {"link": "r0-r1"}}])
     assert [e["kind"] for e in soon["events"]] == ["down", "up"]
 
-def test_a_result_that_does_not_run_is_predicted_again(monkeypatch):
-    calls = []
-    monkeypatch.setattr(simulate, "predictions", lambda e, workers=8, guest=False, progress=None: calls.append((workers, guest)) or {"t|s": {"bgp": {"converged": 1, "settled": 0, "runs": 1}}})
-    monkeypatch.setattr(simulate, "more_orders", lambda d, progress=None: calls.append("more"))
+def test_a_result_that_does_not_run_is_predicted_again(monkeypatch, tmp_path):
+    calls, states = [], []
+
+    def predictions(e, guest=False, progress=None, started=None):
+        progress(0, 40)
+        states.append(dict(simulate.again(dataset)))
+        progress(40, 40)
+        calls.append(guest)
+        return {"t|s": {"bgp": {"converged": 1, "settled": 0, "runs": 1}}}
+
+    def more_orders(d, progress=None, started=None, timed_out=None):
+        timed_out.append("t|s")
+        calls.append("more")
+
+    monkeypatch.setattr(simulate, "predictions", predictions)
+    monkeypatch.setattr(simulate, "more_orders", more_orders)
     kept = {}
-    dataset = type("D", (), {"name": "r", "experiment": None, "status": {"state": "finished"}, "update": lambda self, **f: kept.update(f)})()
+    dataset = type("D", (), {"name": "r", "path": tmp_path, "experiment": None, "status": {"state": "finished"},
+                             "update": lambda self, **f: kept.update(f)})()
     dataset.meta = kept
     simulate.predict_again(dataset)
-    # Few cores, lowest priority, then more orders where runs differ.
-    assert kept == {"predictions": {"t|s": {"bgp": {"converged": 1, "settled": 0, "runs": 1}}}} and calls == [(2, True), "more"]
+    # The lowest priority, then more orders where runs differ. How far it is, in the result's folder.
+    assert kept == {"predictions": {"t|s": {"bgp": {"converged": 1, "settled": 0, "runs": 1}}}} and calls == [True, "more"]
+    assert states[0]["state"] == "running" and states[0]["phase"] == "every cell" and states[0]["total"] == 40
+    done = simulate.again(dataset)
+    assert done["state"] == "answered" and done["timed_out"] == ["t|s"] and done["groups"] == []
     dataset.status = {"state": "running"}
     with pytest.raises(ValueError, match="runs"):
         simulate.predict_again(dataset)
+    # What went wrong is kept.
+    dataset.status = {"state": "finished"}
+    monkeypatch.setattr(simulate, "predictions", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("no simulator")))
+    with pytest.raises(RuntimeError):
+        simulate.predict_again(dataset)
+    assert simulate.again(dataset)["state"] == "failed" and "no simulator" in simulate.again(dataset)["error"]
 
 
 def test_a_run_that_contradicts_the_prediction_gets_more_orders_first(monkeypatch):
@@ -555,7 +577,7 @@ def test_a_run_that_contradicts_the_prediction_gets_more_orders_first(monkeypatc
                                                          for k in keys})
     asked = []
 
-    def predictions(experiment, seeds, workers=8, guest=False, only=None, timeout=3600, progress=None):
+    def predictions(experiment, seeds, workers=8, guest=False, only=None, timeout=3600, progress=None, started=None):
         asked.append((seeds, only))
         return {"t|s": {"bgp": {"converged": 990, "settled": 990, "runs": 1000}}}
     monkeypatch.setattr(simulate, "predictions", predictions)
@@ -568,8 +590,9 @@ def test_a_run_that_contradicts_the_prediction_gets_more_orders_first(monkeypatc
     # Where a part timed out, the prediction over every part stays as it was.
     meta["predictions"]["t|s"]["bgp"] = {"converged": 20, "settled": 20, "runs": 20}
     monkeypatch.setattr(simulate, "predictions", lambda *a, **k: {"t|s": {"unsupported": ["timed out"], "bgp": {"converged": 1, "runs": 1000}}})
-    simulate.more_orders(dataset)
-    assert meta["predictions"]["t|s"]["bgp"] == {"converged": 20, "settled": 20, "runs": 20}
+    timed_out = []
+    simulate.more_orders(dataset, timed_out=timed_out)
+    assert meta["predictions"]["t|s"]["bgp"] == {"converged": 20, "settled": 20, "runs": 20} and timed_out == ["t|s"]
 
 
 def test_simulator_and_lab_agree_only_in_never_sometimes_and_always(monkeypatch):
@@ -764,48 +787,20 @@ def test_the_steps_of_a_parallel_come_in_any_order_after_its_moment():
     assert all(e.get("bounded") and "group" not in e for e in checks)  # checks only: at rest, as before
 
 
-def test_an_agent_is_told_when_predicting_again_goes_on(monkeypatch):
-    import threading
+def test_a_prediction_tells_how_many_orders_it_played_over_all_parts(monkeypatch):
+    from lab.config import Experiment
 
-    from lab.web import agent
+    def run(inst, seeds, **k):
+        for done in range(1, seeds + 1):
+            k["progress"](done, seeds)
+        return {"bgp": {"runs": seeds, "converged": 0, "failed": [], "findings": {}}}
 
-    release, calls = threading.Event(), []
-    monkeypatch.setattr(agent, "_result", lambda name: type("D", (), {"name": name})())
-    monkeypatch.setattr(agent, "verdict", lambda d: {"passed": True})
-    monkeypatch.setattr(agent.tokens, "record", lambda text: None)
-    monkeypatch.setattr(simulate, "predict_again", lambda d: calls.append(d.name) or release.wait(5))
-    monkeypatch.setattr(agent, "PREDICT_AGAIN_WAIT_S", 0.05)
-    assert agent.predict_again("r")["state"] == "predicting"
-    assert agent.predict_again("r")["state"] == "predicting" and calls == ["r"]  # the same answer, not a second
-    release.set()
-    monkeypatch.setattr(agent, "PREDICT_AGAIN_WAIT_S", 5)
-    assert agent.predict_again("r") == {"result": "r", "verdict": {"passed": True}}  # the answer under way, or a new one
-    for thread in list(simulate._again_threads.values()):
-        thread.join(5)
-    assert agent.predict_again("r") == {"result": "r", "verdict": {"passed": True}} and len(calls) >= 2
-    monkeypatch.setattr(simulate, "predict_again", lambda d: (_ for _ in ()).throw(ValueError("r runs")))
-    with pytest.raises(ValueError, match="r runs"):
-        agent.predict_again("r")
-
-
-def test_a_result_answered_again_tells_how_far_and_is_forgotten_once_answered(monkeypatch):
-    seen = []
-
-    def predictions(experiment, *a, progress=None, **k):
-        progress(0, 2)
-        progress(2, 2)
-        seen.append(dict(simulate.AGAIN["x"]))
-        return {}
-
-    def more_orders(dataset, progress=None):
-        progress(1, 3)
-        seen.append(dict(simulate.AGAIN["x"]))
-
-    monkeypatch.setattr(simulate, "predictions", predictions)
-    monkeypatch.setattr(simulate, "more_orders", more_orders)
-    meta = {}
-    dataset = type("D", (), {"name": "x", "status": {"state": "finished"}, "experiment": None, "meta": meta,
-                             "update": lambda self, **k: meta.update(k)})()
-    simulate.predict_again(dataset)
-    assert seen == [{"phase": "every cell", "done": 2, "total": 2}, {"phase": "more orders", "done": 1, "total": 3}]
-    assert "x" not in simulate.AGAIN
+    monkeypatch.setattr(simulate, "run", run)
+    name = "sim-local-pref-bgp-no-convergence"
+    e = Experiment.model_validate({"name": "x", "topologies": [name], "scenarios": [name], "runs": 1,
+                                   "variants": [{"name": "bgp", "mode": "bgp"}]})
+    told = []
+    simulate.predictions(e, seeds=3, workers=1, progress=lambda done, total: told.append((done, total)))
+    total = told[0][1]
+    assert told[0] == (0, total) and told[-1] == (total, total) and total % 3 == 0
+    assert [d for d, _ in told] == sorted(d for d, _ in told)  # orders of messages, never back

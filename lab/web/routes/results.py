@@ -37,6 +37,7 @@ from ..common import (
     with_error,
 )
 from ..context import allowed_failures, render
+from ..jobs import AGAIN
 from .experiments import start, wake
 
 router = APIRouter()
@@ -110,6 +111,7 @@ def result_context(dataset: Dataset, tab: str, topology: str = "", scenario: str
         "experiment": experiment,
         "status": status,
         "queued": dataset.name in jobs.queue(),
+        "again_state": simulate.again(dataset),
         # The experiment file it was made from, if it is still there.
         "source": experiment.name if config.path_ok(experiment.name) and config.path(experiment.name).exists() else None,
         "topology": topology,
@@ -436,8 +438,8 @@ def result(request: Request, name: str, tab: str = "runs", metric: str = "",
     tab = tab if tab in TABS else "runs"
     dataset = find(name)
     # The simulator answers again: judged anew once it answered, the page waits for it as for the analysis.
-    if name in simulate.AGAIN:
-        return render(request, "result-analysing.html", nav="results", result=dataset, again=simulate.AGAIN[name])
+    if (again := waiting_again(dataset)) is not None:
+        return render(request, "result-analysing.html", nav="results", result=dataset, again=again)
     # Runs to measure, e.g. new ones or after a new version of the metrics: the page opens at once and shows how far it is.
     if measuring(dataset):
         return render(request, "result-analysing.html", nav="results", result=dataset, progress=analysis.PROGRESS.get(str(dataset.path)))
@@ -445,6 +447,12 @@ def result(request: Request, name: str, tab: str = "runs", metric: str = "",
     metric = metric if metric in metrics else next(iter(metrics))
     return render(request, "result.html", nav="results", tab=tab, metric=metric, tabs=TABS, metrics=metrics,
                   error=error, marks_on={"kind": "result", "name": dataset.name}, **result_context(dataset, tab, topology, scenario, variant))
+
+
+def waiting_again(dataset: Dataset) -> dict | None:
+    """The simulator's new answer for a result while it waits in the queue or plays, None otherwise."""
+    again = simulate.again(dataset)
+    return again if again and again.get("state") in ("queued", "running") else None
 
 
 def measuring(dataset: Dataset) -> bool:
@@ -461,7 +469,7 @@ def result_analysing(request: Request, name: str):
     """How far the analysis of a result is, or the simulator's new answer, polled by its waiting page, which
     reloads once it is done."""
     dataset = find(name)
-    if (again := simulate.AGAIN.get(name)) is not None:
+    if (again := waiting_again(dataset)) is not None:
         return render(request, "partials/analysing.html", result=dataset, again=again)
     if (progress := analysis.PROGRESS.get(str(dataset.path))) is None:
         return HTMLResponse("", headers={"HX-Refresh": "true"})
@@ -597,11 +605,20 @@ def resume(name: str, start_cluster: bool = Form(False)):
 
 @router.post("/results/{name}/predict-again")
 def result_predict_again(name: str):
-    """Asks the simulator again for a result that does not run: its page waits for the answer, then judges anew."""
-    dataset = find(name)
-    if dataset.status.get("state") in ("running", "queued") or name in jobs.queue():
-        return RedirectResponse(f"/results/{name}?{urlencode({'error': 'It runs or waits in the queue: it keeps the predictions it began with.'})}", 303)
-    simulate.predict_again_in_background(dataset)
+    """Queues the simulator's new answer for a result that does not run, first: its page waits for it, then judges anew."""
+    find(name)
+    try:
+        jobs.enqueue_again(name)
+    except ValueError as e:
+        return RedirectResponse(f"/results/{name}?{urlencode({'error': str(e)})}", 303)
+    return RedirectResponse(f"/results/{name}", 303)
+
+
+@router.post("/results/{name}/predict-again/stop")
+def result_predict_again_stop(name: str):
+    """Stops the simulator's new answer for a result: the result keeps the predictions it had."""
+    find(name)
+    jobs.stop(AGAIN + name)
     return RedirectResponse(f"/results/{name}", 303)
 
 

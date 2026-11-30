@@ -8,11 +8,12 @@
 <section class="card max-w-xl space-y-3 p-5">
   {% if again %}
   <h2 class="section-title flex items-center gap-2"><span class="spinner" aria-hidden="true"></span>Asking the simulator again</h2>
-  <p class="muted text-sm">The simulator plays every cell again, then more orders where runs differ. The runs are judged against its new answer. The result opens once it answered.</p>
+  <p class="muted text-sm">The simulator plays every cell again, then more orders where runs differ. It runs in the queue, alone: a running result ends its current run first and goes on after. The result opens once it answered.</p>
   {% else %}
   <h2 class="section-title flex items-center gap-2"><span class="spinner" aria-hidden="true"></span>Analysing the runs</h2>
   <p class="muted text-sm">The lab computes each run's metrics from its samples, again when a version changes a metric. The result opens when every run is done.</p>
   {% endif %}
   {% include "partials/analysing.html" %}
+  {% if again %}<form method="post" action="/results/{{ result.name }}/predict-again/stop"><button class="btn btn-danger" data-confirm="Stop the simulator's new answer?" data-confirm-text="{{ result.name }} keeps the predictions it had.">Stop</button></form>{% endif %}
 </section>
 {% endblock %}

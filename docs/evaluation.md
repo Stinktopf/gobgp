@@ -157,7 +157,7 @@ Each failed check and broken property is judged against it:
   Where a run contradicts the prediction, the simulator plays that cell in 1,000 orders first: rest, a failed
   check, a loop, black hole or block on the way.
 - **No answer:** the simulator can play the mode and scenario but failed, timed out, reached no order up to the
-  check, or answered before it judged this. This fails a result as well: predict again.
+  check, or answered before it judged this. This fails a result as well: ask the simulator again from the result's page.
 - **Not predictable:** the simulator cannot play the mode or scenario, e.g. prefixes of the Internet,
   or was never asked. Told, not judged. A run without problems there is done but not predictable, never a plain pass.
   A pure OBGP mode must still come to rest: a run of it without rest counts as not predicted. Its way to rest is not judged.

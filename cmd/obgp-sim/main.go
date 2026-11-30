@@ -70,7 +70,7 @@ func main() {
 	both := flag.Bool("both-tables", false, "play the OBGP modes with one table and, named -pn, with a table per eBGP neighbor, in one pass")
 	playOnly := flag.String("modes", "", "with -instance: play only these modes, comma-separated, pure ones or the instance's mixed ones; BGP always plays as the reference")
 	trace := flag.String("trace", "", "with -instance: play it once in this mode, its own seed, and print every message")
-	progress := flag.Bool("progress", false, "report on stderr how far the search is: \"progress done total\", networks weighed by their links")
+	progress := flag.Bool("progress", false, "report on stderr how far it is: \"progress done total\", a search by networks weighed by their links, -instance by orders of messages")
 	workers := flag.Int("workers", 0, "processes that search at once, each takes the next network once free, 0 for half the cores, at most 32")
 	serve := flag.Bool("serve", false, "internal: play the networks that come on stdin, one JSON line each, and write what it found as JSON")
 	flag.Parse()
@@ -94,7 +94,7 @@ func main() {
 		return
 	}
 	if *instance != "" {
-		if err := play(*instance, *seeds); err != nil {
+		if err := play(*instance, *seeds, *progress); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}
@@ -283,7 +283,7 @@ func traceOne(file string, mode obgpsim.Mode) error {
 
 // play plays one instance with seeds 1 to seeds in every mode and writes per
 // mode how often it converged, failed each check and showed each finding.
-func play(file string, seeds int) error {
+func play(file string, seeds int, progress bool) error {
 	inst, err := load(file)
 	if err != nil {
 		return err
@@ -343,6 +343,9 @@ func play(file string, seeds int) error {
 				seen[key] = true
 				out[f.Mode].Findings[f.Kind]++
 			}
+		}
+		if progress {
+			fmt.Fprintf(os.Stderr, "progress %d %d\n", seed, seeds)
 		}
 	}
 	return json.NewEncoder(os.Stdout).Encode(out)

@@ -67,7 +67,6 @@ of the lab, never one run with one seed.
 """
 
 import json
-import logging
 import os
 import shutil
 import subprocess
@@ -880,19 +879,21 @@ def _simulator(arguments: list[str], stdin: str | None = None, timeout: float = 
 
 
 def run(inst: dict, seeds: int = 100, per_neighbor: bool = False, guest: bool = False, timeout: float = 3600,
-        both: bool = False, modes: list[str] | None = None) -> dict:
+        both: bool = False, modes: list[str] | None = None, started=None, progress=None) -> dict:
     """Plays an instance in every mode over seeds orders of messages: how
     often each converged, failed each expect, and showed each deviation,
     on the way to rest as well.
     With per_neighbor the OBGP modes keep a table per neighbor, under their
     own names. With both they play with one table and, named -pn, with a
     table per neighbor, in one pass. With modes only those, the instance's
-    mixed ones among them, and BGP."""
+    mixed ones among them, and BGP. progress(done, seeds) is told after
+    each order, started(pid) the simulator's process group."""
     # The way to rest always: transient loops, holes and blocking are what the lab measures on the way.
     flags = ["-both-tables"] if both else ["-per-neighbor"] if per_neighbor else []
     flags += ["-modes", ",".join(modes)] if modes else []
+    flags += ["-progress"] if progress else []
     return json.loads(_simulator(["-instance", "-", "-seeds", str(seeds), "-transient", *flags],
-                                 json.dumps(inst), timeout=timeout, guest=guest))
+                                 json.dumps(inst), timeout=timeout, guest=guest, started=started, progress=progress))
 
 
 PREDICTION_SEEDS = 20  # orders of messages per prediction: enough to see a mode that rests only sometimes
@@ -975,14 +976,15 @@ def stored(predictions: dict, key, mode: str | None) -> tuple[str, dict]:
 
 
 def predictions(experiment, seeds: int = PREDICTION_SEEDS, workers: int = 8, guest: bool = False,
-                only: dict[str, set[str]] | None = None, timeout: float = 3600, progress=None) -> dict:
+                only: dict[str, set[str]] | None = None, timeout: float = 3600, progress=None, started=None) -> dict:
     """What the simulator expects of every topology and scenario of an
     experiment, per mode of its variants: in how many orders of messages
     the routes came to rest, over every part (origin and life of a prefix).
     Where the simulator cannot play it, why not. Asked once as a result
     begins, so that its runs are judged against the simulator. With only,
     just those keys and modes, see more_orders. progress(done, total) is
-    told after each part played."""
+    told by orders of messages over all parts, started(pid) each
+    simulator's process group."""
     from concurrent.futures import ThreadPoolExecutor
 
     wanted = {sim_mode(v) for v in experiment.variants if not mixed(v)}
@@ -1025,23 +1027,28 @@ def predictions(experiment, seeds: int = PREDICTION_SEEDS, workers: int = 8, gue
             for _, inst in parts:
                 jobs.append((key, inst, None, False, names))
 
-    played, lock = [0], threading.Lock()
+    played, lock = [0] * len(jobs), threading.Lock()
 
-    def play(job):
+    def told(i: int, done: int) -> None:
+        if progress:
+            with lock:
+                played[i] = done
+                progress(sum(played), seeds * len(jobs))
+
+    def play(indexed):
+        i, job = indexed
         try:
-            return play_one(job)
+            return play_one(i, job)
         finally:
-            if progress:
-                with lock:
-                    played[0] += 1
-                    progress(played[0], len(jobs))
+            told(i, seeds)
 
-    def play_one(job):
+    def play_one(i, job):
         key, inst, reasons, pn, names = job
         if inst is None:  # the reasons of a mixed mode are its own: the pure modes may play
             return key, {m: {"unsupported": reasons} for m in names} if names else {"unsupported": reasons}
         try:
-            out = run(inst, seeds, guest=guest, timeout=timeout, both=pn, modes=names)
+            out = run(inst, seeds, guest=guest, timeout=timeout, both=pn, modes=names, started=started,
+                      progress=(lambda done, _total: told(i, done)) if progress else None)
         except (RuntimeError, ValueError, OSError) as e:
             return key, {m: {"unsupported": [str(e)[-200:]]} for m in names} if names else {"unsupported": [str(e)[-200:]]}
         if names:
@@ -1049,10 +1056,10 @@ def predictions(experiment, seeds: int = PREDICTION_SEEDS, workers: int = 8, gue
         return key, {m: o for m, o in out.items() if m in wanted and (only is None or m in only[key])}
 
     if progress:
-        progress(0, len(jobs))
+        progress(0, seeds * len(jobs))
     result: dict = {}
     with ThreadPoolExecutor(max_workers=workers) as pool:
-        for key, found in pool.map(play, jobs):
+        for key, found in pool.map(play, enumerate(jobs)):
             entry = result.setdefault(key, {})
             if "unsupported" in found:
                 entry["unsupported"] = found["unsupported"]
@@ -1079,55 +1086,59 @@ def predictions(experiment, seeds: int = PREDICTION_SEEDS, workers: int = 8, gue
     return result
 
 
-# Results the simulator answers again in this process, with how far: their page waits for it.
-AGAIN: dict[str, dict] = {}
-_again_threads: dict = {}  # the thread of each, so that a second ask waits for the same answer
+AGAIN_FILE = "again.json"  # in a result's folder: the simulator's new answer, waited for in the queue as "again:<result>"
 
 
-def predict_again_in_background(dataset, answered=None):
-    """Starts predict_again for a result in a thread of its own, or finds the
-    one that already answers it. answered() is told once it answered. The
-    thread keeps what went wrong in its errors."""
-    if (thread := _again_threads.get(dataset.name)) is not None:
-        return thread
+def again(dataset) -> dict | None:
+    """How far the simulator's new answer for a result is: queued, running,
+    answered, failed or stopped, with the phase, how many orders of messages
+    of how many it played, and the parts that timed out. None if never asked."""
+    try:
+        return json.loads((dataset.path / AGAIN_FILE).read_text())
+    except (OSError, ValueError):
+        return None
 
-    def ask() -> None:
-        try:
-            predict_again(dataset)
-            if answered:
-                answered()
-        except Exception as e:  # told to whoever waits, else in the log
-            thread.errors.append(e)
-            logging.getLogger(__name__).warning("predicting %s again failed: %s", dataset.name, e)
-        finally:
-            _again_threads.pop(dataset.name, None)
 
-    thread = threading.Thread(target=ask, name=f"predict-again {dataset.name}", daemon=True)
-    thread.errors = []
-    _again_threads[dataset.name] = thread
-    thread.start()
-    return thread
+def again_changed(dataset, **changes) -> dict:
+    from .config import write_atomic
+
+    state = {**(again(dataset) or {}), **changes}
+    write_atomic(dataset.path / AGAIN_FILE, json.dumps(state))
+    return state
 
 
 def predict_again(dataset) -> dict:
     """Asks the simulator again for a result that does not run, e.g. after the
     translation was corrected, and keeps its answer: the runs are judged
-    against it from then on, after more orders where they differ. Few cores
-    at the lowest priority, as a result may run beside it."""
-    if dataset.status.get("state") == "running":
-        raise ValueError(f"{dataset.name} runs: it keeps the predictions it began with")
-    state = AGAIN[dataset.name] = {"phase": "every cell", "done": 0, "total": 0}
+    against it from then on, after more orders where they differ. The worker
+    of the queue's "again:<result>" calls it, nothing runs beside it. Writes
+    how far it is to the result's again.json, at most once a second."""
+    if dataset.status.get("state") in ("running", "queued"):
+        raise ValueError(f"{dataset.name} runs or waits: it keeps the predictions it began with")
+    from .simulation import _born
+
+    again_changed(dataset, state="running", pid=os.getpid(), born=_born(os.getpid()), groups=[], phase="every cell",
+                  done=0, total=0, timed_out=[], error=None, started=time.time())
+    written = [0.0]
 
     def told(done: int, total: int) -> None:
-        state.update(done=done, total=total)
+        if time.time() - written[0] >= 1 or done == total:
+            written[0] = time.time()
+            again_changed(dataset, done=done, total=total)
+
+    def started(pid: int) -> None:  # the simulators' process groups, stopped with the worker
+        again_changed(dataset, groups=[*(again(dataset) or {}).get("groups", []), [pid, _born(pid)]][-16:])
 
     try:
-        found = predictions(dataset.experiment, workers=2, guest=True, progress=told)
+        found = predictions(dataset.experiment, guest=True, progress=told, started=started)
         dataset.update(predictions=found)
-        state.update(phase="more orders", done=0, total=0)
-        more_orders(dataset, progress=told)
-    finally:
-        AGAIN.pop(dataset.name, None)
+        again_changed(dataset, phase="more orders", done=0, total=0)
+        timed_out: list[str] = []
+        more_orders(dataset, progress=told, started=started, timed_out=timed_out)
+    except Exception as e:
+        again_changed(dataset, state="failed", pid=None, error=str(e)[-300:], groups=[])
+        raise
+    again_changed(dataset, state="answered", pid=None, timed_out=timed_out, groups=[], finished=time.time())
     return dataset.meta["predictions"]
 
 
@@ -1167,23 +1178,27 @@ def differs(dataset) -> dict[str, set[str]]:
     return out
 
 
-def more_orders(dataset, seeds: int = MORE_ORDERS, progress=None) -> dict[str, set[str]]:
+def more_orders(dataset, seeds: int = MORE_ORDERS, progress=None, started=None, timed_out: list | None = None) -> dict[str, set[str]]:
     """Plays the predictions the runs contradict in seeds orders of messages,
     the 20 of the prediction among them, and keeps the answer in their place.
-    Returns what it played again."""
-    again = dict(list(differs(dataset).items())[:MORE_ORDERS_KEYS])
-    if not again:
-        return again
-    found = predictions(dataset.experiment, seeds, workers=2, guest=True, only=again, timeout=MORE_ORDERS_S, progress=progress)
+    Returns what it played again. timed_out receives the keys whose
+    prediction of 20 orders stays, as a part did not end in time."""
+    differ = dict(list(differs(dataset).items())[:MORE_ORDERS_KEYS])
+    if not differ:
+        return differ
+    found = predictions(dataset.experiment, seeds, workers=2, guest=True, only=differ, timeout=MORE_ORDERS_S,
+                        progress=progress, started=started)
     kept = dataset.meta["predictions"]
     for key, modes in found.items():
         if "unsupported" in modes:  # a part timed out: the prediction of 20 orders over every part stays
+            if timed_out is not None:
+                timed_out.append(key)
             continue
         for mode, o in modes.items():
             if "unsupported" not in o:
                 kept[key][mode] = {**o, "more": True}
     dataset.update(predictions=kept)
-    return again
+    return differ
 
 
 FUZZ_TARGETS = ("FuzzInModel", "FuzzIBGP", "FuzzSoft")

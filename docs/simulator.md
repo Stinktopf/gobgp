@@ -74,8 +74,13 @@ goes behind all others on the session, as in gobgpd's order of held advertisemen
 at once, as the first of its interval, gives way here too, and a withdrawal waits behind the updates of
 other path IDs, which gobgpd sends at once. The mapping in detail: `lab/simulate.py`.
 
-`lab simulate again` and `predict_again` replay a contradicted cell, see [Problems](evaluation.md#problems). Simulator and lab
-compare on rest alike: at every step that waits for it and at the end.
+A result's new answer of the simulator, from the button "Ask the simulator again" or MCP `predict_again`, runs in the
+lab's queue as `again:<result>`, first and alone, as a search does: a running result ends its run and goes on after.
+It plays every cell again, then more orders where runs differ, see [Problems](evaluation.md#problems). Its state
+and how many orders it played are in the result's `again.json`. A part that does not end in time keeps its
+prediction of 20 orders, and the result's page says so. Simulator and lab compare on rest alike: at every step
+that waits for it and at the end. On the way both follow packets alike, by ingress where a router keeps a table
+per neighbor.
 
 ## In the web UI
 
@@ -113,7 +118,7 @@ uv run lab simulate fuzz --target FuzzSoft --hours 4
 |---|---|
 | `lab simulate search` | a search from the command line, shown in the Simulation area, `--tables` as above |
 | `lab simulate predict` | what a topology and scenario should show, `--tables` also with a table per neighbor |
-| `lab simulate again <result>` | judges a finished result against a new prediction, as MCP `predict_again` |
+| `lab simulate again <result>` | the worker of the queue's `again:<result>`: judges a result that does not run against a new prediction |
 | `lab simulate compare <result>` | where a result shows what the simulator rules out |
 | `lab simulate agree <result>` | per cell and variant: never, sometimes or always without rest on each side, and the same for each deviation at rest, the lab's share with its exact interval, the contradictions at an extreme (also MCP `agreement`) |
 | `lab simulate export` | findings as topologies and scenarios |

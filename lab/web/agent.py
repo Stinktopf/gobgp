@@ -103,7 +103,8 @@ def _verdict_of(d: Dataset) -> dict:
 
 def result(name: str) -> dict:
     """A result: its setup, progress, the number of problems of each kind and its verdict: whether it passed,
-    with the reasons, None while it runs or for one imported from the former scripts. What the metrics mean: metrics."""
+    with the reasons, None while it runs or for one imported from the former scripts. What the metrics mean: metrics.
+    again: the simulator's new answer, if it was asked, with its state, how far it played and what timed out."""
     d = _result(name)
     e = d.experiment
     found = problems_of(d)
@@ -113,7 +114,8 @@ def result(name: str) -> dict:
             "bgp": e.bgp.model_dump(), "sampling": e.sampling.model_dump(), "cluster": {**e.cluster.model_dump(), **(d.meta.get("cluster") or {})},
             "problems": {kind: sum(p["kind"] == kind for p in found) for kind in ("error", "check", "property", "unmeasured", "retried", "note")},
             "verdict": verdict(d, found), "marks": marks.of("result", d.name),
-            "state": d.state, "zenodo": d.zenodo or None, "index_entry": archive.entry(d) if d.state == "archived" else None}
+            "state": d.state, "zenodo": d.zenodo or None, "index_entry": archive.entry(d) if d.state == "archived" else None,
+            "again": {k: v for k, v in (simulate.again(d) or {}).items() if k not in ("pid", "born", "groups")} or None}
 
 
 def metrics() -> dict:
@@ -656,23 +658,24 @@ def _mapping(text: str) -> dict:
 PREDICT_SEEDS_MAX, PREDICT_TIMEOUT_S = 100, 600
 
 
-PREDICT_AGAIN_WAIT_S = 30  # how long a call waits for the answer before it says it goes on
-
-
 @controlled(lambda name: f"predict {name} again")
 def predict_again(name: str) -> dict:
     """Asks the simulator again for a result that does not run, e.g. after its translation of the lab was corrected,
-    and judges its runs against the new answer from then on. Takes minutes, at the lowest priority. Returns the
-    verdict once the answer came within half a minute, else that it goes on: the verdict is then in result. A second
-    call while it goes on waits for the same answer."""
+    and judges its runs against the new answer from then on. It runs next in the queue, alone: a running result ends
+    its current run first and goes on after. Returns its state: queued or running with how many orders of messages
+    it played, then answered with the verdict, or why it failed. A second call while it waits or plays tells how far
+    it is."""
     dataset = _result(name)
-    thread = simulate.predict_again_in_background(dataset, lambda: tokens.record(f"predicted {name} again"))
-    thread.join(PREDICT_AGAIN_WAIT_S)
-    if thread.is_alive():
-        return {"result": name, "state": "predicting", "note": "The simulator still answers. Its verdict is in result once it is done."}
-    if thread.errors:
-        raise ValueError(str(thread.errors[0])) from thread.errors[0]
-    return {"result": name, "verdict": verdict(dataset)}
+    state = simulate.again(dataset) or {}
+    if state.get("state") not in ("queued", "running"):
+        jobs.enqueue_again(name)
+        tokens.record(f"queued {name} to predict again")
+        state = simulate.again(dataset) or {}
+    out = {"result": name, "state": state.get("state")}
+    if state.get("state") == "running":
+        out.update(phase=state.get("phase"), orders_played=state.get("done"), orders=state.get("total"))
+    out["note"] = "The verdict is in result once the simulator answered."
+    return out
 
 
 def predict(topology: str, scenario: str, tables: bool = False, seeds: int = 20) -> dict:

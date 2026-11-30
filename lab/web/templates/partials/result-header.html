@@ -12,7 +12,7 @@
     <form method="post" action="/experiments/{{ source }}/start">{% if cluster_off %}<input type="hidden" name="start_cluster" value="1">{% endif %}<button class="btn" data-tip="Runs {{ source }} again, as its file is now" data-tip-align="end" data-confirm="Run {{ source }} again?" data-confirm-text="As its file is now.{% if cluster_off %} The cluster is switched off and starts too.{% endif %}" data-confirm-safe>{{ icon("play") }}Run again</button></form>
     {% endif %}
     {% if not live and status.state != "running" and not result.meta.imported and result.state != "legacy" %}
-    <form method="post" action="/results/{{ result.name }}/predict-again"><button class="btn" data-tip="Plays every cell again with the simulator as it is now, then judges the runs anew" data-tip-align="end" data-confirm="Ask the simulator again for {{ result.name }}?" data-confirm-text="It plays every cell again at the lowest priority, which takes minutes. The verdict follows its answer." data-confirm-safe>Ask the simulator again</button></form>
+    <form method="post" action="/results/{{ result.name }}/predict-again"><button class="btn" data-tip="Plays every cell again with the simulator as it is now, then judges the runs anew" data-tip-align="end" data-confirm="Ask the simulator again for {{ result.name }}?" data-confirm-text="It runs next in the queue, alone: a running result ends its current run first. The verdict follows its answer." data-confirm-safe>Ask the simulator again</button></form>
     {% endif %}
     {% set z = result.zenodo %}
     {% if result.state == "private" and status.state == "finished" and not result.meta.imported and not live %}
@@ -50,6 +50,9 @@
   </div>
 </div>
 {% endif %}
+{% set a = again_state %}
+{% if a and a.state == "failed" %}<div class="notice notice-warn mb-4"><p>The simulator's new answer failed: {{ a.error }}</p></div>
+{% elif a and a.state == "answered" and a.timed_out %}<div class="notice notice-warn mb-4"><p>More orders did not end in time for {{ a.timed_out | join(", ") }}: the prediction of 20 orders stays.</p></div>{% endif %}
 {% set m = integrity %}
 {% set retried = problems | selectattr("kind", "equalto", "retried") | list | length %}
 {% set broke = broke_runs | default(0) %}{% set failed = failed_runs | default(0) %}{% set predicted = predicted_runs | default(0) %}

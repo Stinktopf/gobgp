@@ -18,11 +18,12 @@ import sys
 import threading
 import time
 
-from .. import cluster, config, host, simulation
+from .. import cluster, config, host, simulate, simulation
 from ..config import write_atomic
 from ..results import BOOT_WAIT_S, Dataset, pause_file, queue_file, queued
 
 log = logging.getLogger("lab")
+AGAIN = "again:"  # a queue item: the simulator's new answer for a result, see enqueue_again
 
 
 def next_file():
@@ -52,8 +53,8 @@ class Jobs:
         return queued()  # a damaged file counts as empty
 
     def results_queue(self) -> list[str]:
-        """The queued results, without the searches of the simulator, which need no cluster."""
-        return [n for n in self.queue() if not n.startswith("sim:")]
+        """The queued results, without the searches and new answers of the simulator, which need no cluster."""
+        return [n for n in self.queue() if not n.startswith(("sim:", AGAIN))]
 
     def _save(self, names: list[str]) -> None:
         queue_file().parent.mkdir(parents=True, exist_ok=True)
@@ -67,6 +68,49 @@ class Jobs:
             dataset.write_status({**dataset.status, "state": "queued"})
             if name not in (queue := self.queue()):
                 self._save(queue + [name])
+
+    def enqueue_again(self, name: str) -> None:
+        """Queues the simulator's new answer for a result that does not run, as "again:<result>", and puts it first:
+        a running result ends its run and goes on after it, see run_next."""
+        with self.lock:
+            dataset = Dataset.find(name)
+            if not dataset:
+                raise ValueError(f"No result {name}.")
+            if dataset.status.get("state") in ("running", "queued") or name in self.queue():
+                raise ValueError(f"{name} runs or waits in the queue: it keeps the predictions it began with.")
+            if (simulate.again(dataset) or {}).get("state") not in ("queued", "running"):
+                simulate.again_changed(dataset, state="queued", pid=None, phase=None, done=0, total=0, timed_out=[], error=None)
+            if AGAIN + name not in (queue := self.queue()):
+                self._save(queue + [AGAIN + name])
+        self.run_next(AGAIN + name)
+
+    def answering(self) -> Dataset | None:
+        """The result whose new answer the simulator plays now, in a worker of this queue, also one started before
+        a restart of the web server. A simulator left by a worker that vanished is stopped."""
+        for name in self.queue():
+            if name.startswith(AGAIN) and (dataset := Dataset.find(name[len(AGAIN):])):
+                state = simulate.again(dataset) or {}
+                if state.get("state") not in ("queued", "running") or not state.get("pid"):
+                    continue
+                if simulation.same_process(state.get("pid"), state.get("born")):
+                    return dataset
+                for group, born in state.get("groups") or []:
+                    simulation.kill_group(group, born)
+        return None
+
+    def _end_again(self, dataset: Dataset, state: str) -> None:
+        """Ends the simulator's new answer for a result: its worker and simulators stop, its state is state."""
+        now = simulate.again(dataset) or {}
+        if now.get("state") not in ("queued", "running"):
+            return
+        for group, born in now.get("groups") or []:
+            simulation.kill_group(group, born)
+        if simulation.same_process(now.get("pid"), now.get("born")):
+            os.kill(now["pid"], signal.SIGTERM)
+        if self.worker and self.worker.poll() is None and self.worker.args[-2:] == ["again", dataset.name]:
+            self.worker.terminate()
+            self.worker.wait(timeout=10)
+        simulate.again_changed(dataset, state=state, pid=None, groups=[])
 
     def reorder(self, names: list[str]) -> None:
         """Puts the waiting datasets in the given order; the running one stays first."""
@@ -127,6 +171,8 @@ class Jobs:
                 if running[0] not in (queue := self.queue()):  # started on the command line
                     self._save([running[0]] + queue)
                 # The runner sees the pause between two runs and ends interrupted.
+            elif answering := self.answering():
+                self._end_again(answering, "queued")  # it plays again from the start on resume
             elif (search := simulation.running()) and _searching(search):
                 simulation.requeue(search["id"])  # it runs again from the start on resume, not counted as a death
                 simulation.kill_group(search.get("group"), search.get("group_born"))
@@ -170,14 +216,20 @@ class Jobs:
 
     def active(self) -> Dataset | None:
         """The dataset that is running right now, started here or on the command line."""
-        if self.worker and self.worker.poll() is None:
+        if self.worker and self.worker.poll() is None and self.worker.args[-3] == "lab.cli":  # a result, not the simulator
             return Dataset.find(self.worker.args[-1])
         name = cluster.holder()
         return Dataset.find(name) if name else None
 
     def stop(self, name: str) -> None:
         """Stops a result; it finishes the current phase and can be resumed later.
-        A search of the simulator stops at once and leaves the queue."""
+        A search of the simulator or its new answer for a result stops at once and leaves the queue."""
+        if name.startswith(AGAIN):
+            with self.lock:
+                self._save([n for n in self.queue() if n != name])
+                if dataset := Dataset.find(name[len(AGAIN):]):
+                    self._end_again(dataset, "stopped")
+            return
         if name.startswith("sim:"):
             try:
                 simulation.stop(name[4:])
@@ -237,7 +289,7 @@ class Jobs:
     def _step(self) -> None:
         gpu_waiting = self.gpu_wait_s() > 0
         # A search of the simulator holds the queue as a result does, also when started before a restart of the web server.
-        if self.active() or cluster.holder() or (self.worker and self.worker.poll() is None) or simulation.running():
+        if self.active() or cluster.holder() or (self.worker and self.worker.poll() is None) or simulation.running() or self.answering():
             return
         self._ended()
         if self.handing_over():  # the running result ended its run: the one put first starts. supervise holds the lock
@@ -248,6 +300,18 @@ class Jobs:
         if self.paused():
             return
         for name in self.queue():
+            if name.startswith(AGAIN):
+                dataset = Dataset.find(name[len(AGAIN):])
+                if not dataset or (simulate.again(dataset) or {}).get("state") not in ("queued", "running"):
+                    self._save([n for n in self.queue() if n != name])
+                    continue
+                # Like a search: no cluster needed, no experiment beside it. Running without its worker, e.g. after a reboot: from the start.
+                with open(dataset.path / "again.log", "a") as out:
+                    self.worker = subprocess.Popen([sys.executable, "-m", "lab.cli", "simulate", "again", dataset.name],
+                                                   stdout=out, stderr=subprocess.STDOUT, start_new_session=True)
+                if self.worker:  # its process, so that a restart of the web server finds it before it writes its own
+                    simulate.again_changed(dataset, pid=self.worker.pid, born=simulation._born(self.worker.pid))
+                return
             if name.startswith("sim:"):
                 try:
                     state = simulation.search(name[4:])["state"]
@@ -287,6 +351,11 @@ class Jobs:
         """Marks the result of a worker that failed before its runner took over as failed."""
         worker, self.worker = self.worker, None
         if not worker or worker.poll() is None or worker.returncode in (0, cluster.BUSY):
+            return
+        if worker.args[-2] == "again":  # the simulator's new answer failed. Ended by a signal, as on a pause: it plays again
+            if worker.returncode > 0 and (dataset := Dataset.find(worker.args[-1])) and (simulate.again(dataset) or {}).get("state") in ("queued", "running"):
+                simulate.again_changed(dataset, state="failed", pid=None, groups=[],
+                                       error=f"the worker ended with code {worker.returncode}, see again.log")
             return
         if worker.args[-2] == "resume" and worker.args[-3] == "simulate":
             # A search whose worker died before it began, e.g. at import: queued again, at most a few times.

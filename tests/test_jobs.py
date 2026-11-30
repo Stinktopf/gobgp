@@ -379,3 +379,43 @@ def test_a_search_runs_next_by_its_id(lab_files):
     jobs._save(["t-a", "sim:7"])
     jobs.run_next("7")
     assert jobs.queue() == ["sim:7", "t-a"]
+
+
+def test_the_simulator_s_new_answer_runs_first_in_the_queue_alone_and_can_be_stopped(lab_files, monkeypatch):
+    import os
+    import subprocess
+    import sys
+
+    from lab import cluster, host, simulate, simulation
+
+    monkeypatch.setattr(cluster, "holding", lambda: None)
+    monkeypatch.setattr(host, "low_disk", lambda path: None)
+    started, popen = [], subprocess.Popen
+    monkeypatch.setattr(J.subprocess, "Popen", lambda args, **kw: started.append(args[-3:]))
+    done = waiting_result("t-done")
+    done.write_status({"state": "finished"})
+    waiting_result("t-b")
+    jobs = J.Jobs()
+    jobs._save(["t-b"])
+    jobs.enqueue_again("t-done")
+    assert jobs.queue() == ["again:t-done", "t-b"] and simulate.again(done)["state"] == "queued"
+    assert jobs.results_queue() == ["t-b"]
+    with pytest.raises(ValueError, match="runs or waits"):
+        jobs.enqueue_again("t-b")
+    jobs._step()
+    assert started == [["simulate", "again", "t-done"]]
+    # While its worker plays, nothing else starts, and it is no result running on the cluster.
+    simulate.again_changed(done, state="running", pid=os.getpid(), born=simulation._born(os.getpid()), groups=[])
+    assert jobs.answering().name == "t-done" and jobs.active() is None
+    jobs._step()
+    assert len(started) == 1
+    killed = []
+    monkeypatch.setattr(J.os, "kill", lambda pid, sig: killed.append(pid))
+    jobs.stop("again:t-done")
+    assert killed == [os.getpid()] and jobs.queue() == ["t-b"] and simulate.again(done)["state"] == "stopped"
+    # A worker that fails before it answers leaves why.
+    simulate.again_changed(done, state="queued")
+    jobs.worker = popen([sys.executable, "-c", "raise SystemExit(1)", "again", "t-done"])
+    jobs.worker.wait()
+    jobs._ended()
+    assert simulate.again(done)["state"] == "failed" and "code 1" in simulate.again(done)["error"]

@@ -940,50 +940,38 @@ def test_a_failed_result_says_failed_at_once_and_what_the_lab_does_meanwhile(cli
     assert "queued" not in header and "The lab is removing the routers." in header
 
 
-def test_a_result_the_simulator_answers_again_waits_with_how_far_and_opens_once_it_answered(client):
+def test_a_result_the_simulator_answers_again_waits_in_the_queue_with_how_far(client, monkeypatch):
     import json
 
     from lab import results, simulate
+    from lab.web import app as web
 
     path = results.PRIVATE / "t-again"
     path.mkdir(parents=True)
     e = Experiment.load(config.path("lab-smoke"))
     (path / "dataset.json").write_text(json.dumps({"experiment": e.model_dump(mode="json"), "commits": {v.name: "c0ffee" for v in e.variants},
                                                    "created": "2026-01-01", "versions": {}, "predictions": {}}))
-    results.Dataset(path).write_status({"state": "finished", "total": 2, "done": 2, "current": None})
-    simulate.AGAIN["t-again"] = {"phase": "every cell", "done": 3, "total": 12}
-    try:
-        page = client.get("/results/t-again").text
-        assert "Asking the simulator again" in page and "Every cell: 3 of 12 parts played" in page
-        simulate.AGAIN["t-again"] = {"phase": "more orders", "done": 1, "total": 4}
-        r = client.get("/results/t-again/analysing", headers={"HX-Request": "true"})
-        assert "More orders where runs differ: 1 of 4 parts played" in r.text
-    finally:
-        simulate.AGAIN.pop("t-again", None)
-    r = client.get("/results/t-again/analysing", headers={"HX-Request": "true"})
-    assert r.headers.get("HX-Refresh") == "true"
-
-
-def test_a_finished_result_can_be_asked_the_simulator_again_from_its_page(client, monkeypatch):
-    import json
-
-    from lab import results, simulate
-
-    path = results.PRIVATE / "t-ask"
-    path.mkdir(parents=True)
-    e = Experiment.load(config.path("lab-smoke"))
-    (path / "dataset.json").write_text(json.dumps({"experiment": e.model_dump(mode="json"), "commits": {v.name: "c0ffee" for v in e.variants},
-                                                   "created": "2026-01-01", "versions": {}, "predictions": {}}))
     dataset = results.Dataset(path)
     dataset.write_status({"state": "finished", "total": 2, "done": 2, "current": None})
-    asked = []
-    monkeypatch.setattr(simulate, "predict_again_in_background", lambda d, answered=None: asked.append(d.name))
-    assert "/results/t-ask/predict-again" in client.get("/results/t-ask/partials/header", headers={"HX-Request": "true"}).text
-    r = client.post("/results/t-ask/predict-again", follow_redirects=False)
-    assert r.status_code == 303 and r.headers["location"] == "/results/t-ask" and asked == ["t-ask"]
+    assert "/results/t-again/predict-again" in client.get("/results/t-again/partials/header", headers={"HX-Request": "true"}).text
+    # The button queues it first, through the queue as every job.
+    asked, enqueue_again = [], web.jobs.enqueue_again
+    monkeypatch.setattr(web.jobs, "enqueue_again", lambda name: asked.append(name) or simulate.again_changed(dataset, state="queued"))
+    r = client.post("/results/t-again/predict-again", follow_redirects=False)
+    assert r.status_code == 303 and r.headers["location"] == "/results/t-again" and asked == ["t-again"]
+    page = client.get("/results/t-again").text
+    assert "Asking the simulator again" in page and "Waits in the queue" in page and "predict-again/stop" in page
+    simulate.again_changed(dataset, state="running", phase="every cell", done=3, total=12)
+    assert "Every cell: 3 of 12 orders played" in client.get("/results/t-again/analysing", headers={"HX-Request": "true"}).text
+    # Answered: the page opens, judged anew, and tells what timed out.
+    simulate.again_changed(dataset, state="answered", timed_out=["t|s"])
+    assert client.get("/results/t-again/analysing", headers={"HX-Request": "true"}).headers.get("HX-Refresh") == "true"
+    assert "did not end in time for t|s" in client.get("/results/t-again/partials/header", headers={"HX-Request": "true"}).text
+    # Refused while it runs or waits.
+    monkeypatch.setattr(web.jobs, "enqueue_again", enqueue_again)
     dataset.write_status({"state": "running", "total": 2, "done": 1, "current": None})
-    r = client.post("/results/t-ask/predict-again", follow_redirects=False)
-    assert "error=" in r.headers["location"] and asked == ["t-ask"]
+    r = client.post("/results/t-again/predict-again", follow_redirects=False)
+    assert "error=" in r.headers["location"]
 
 
 def test_the_previews_know_each_router_s_as_as_the_editor_does():

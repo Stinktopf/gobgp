@@ -227,6 +227,9 @@ type outcome struct {
 	Failed    []int           `json:"failed"`            // per expect, the runs in which it failed
 	Findings  map[string]int  `json:"findings"`          // per deviation, the runs that showed it
 	Example   *obgpsim.Result `json:"example,omitempty"` // the first run with a failed expect
+	// RestStates: how many different states the runs at rest ended in.
+	RestStates int `json:"rest_states"`
+	states     map[string]bool
 }
 
 func load(file string) (obgpsim.Instance, error) {
@@ -313,6 +316,13 @@ func play(file string, seeds int, progress bool) error {
 				out[m] = o
 			}
 			o.Runs++
+			if state := obgpsim.RestState(r); state != "" {
+				if o.states == nil {
+					o.states = map[string]bool{}
+				}
+				o.states[state] = true
+				o.RestStates = len(o.states)
+			}
 			if !r.Converged && r.Cycle != nil {
 				o.Endless++
 			}
@@ -418,10 +428,28 @@ func (s *searcher) play(net placed) {
 	shown := map[string]int{}
 	first := map[string]example{}
 	var keys []string
+	// Per mode, the states its orders came to rest in, each with the order that first ended in it.
+	type rested struct {
+		inst     obgpsim.Instance
+		results  map[obgpsim.Mode]obgpsim.Result
+		findings []obgpsim.Finding
+	}
+	states, order := map[obgpsim.Mode]map[string]rested{}, map[obgpsim.Mode][]string{}
 	for _, seed := range seeds {
 		inst := net.Inst
 		inst.Seed = seed
 		results, findings := obgpsim.Check(&inst, modes...)
+		for m, r := range results {
+			if state := obgpsim.RestState(r); state != "" {
+				if states[m] == nil {
+					states[m] = map[string]rested{}
+				}
+				if _, ok := states[m][state]; !ok {
+					states[m][state] = rested{inst, results, findings}
+					order[m] = append(order[m], state)
+				}
+			}
+		}
 		// No rest counts in every order without it: Check reports it for OBGP only where BGP rested.
 		for m, r := range results {
 			if !r.Converged {
@@ -443,6 +471,20 @@ func (s *searcher) play(net placed) {
 				keys = append(keys, key)
 			}
 		}
+	}
+	// More than one rest state over the orders: the second, with the routers that forward otherwise than in the first.
+	for _, m := range slices.Sorted(maps.Keys(order)) {
+		names := order[m]
+		if len(names) < 2 {
+			continue
+		}
+		a, b := states[m][names[0]], states[m][names[1]]
+		fd := obgpsim.Finding{Mode: m, Kind: "rest-states", Routers: obgpsim.Differing(a.results[m], b.results[m]),
+			Detail: fmt.Sprintf("the orders of messages came to rest in %d different states", len(names))}
+		key := fmt.Sprintf("%s\t%s\t%s", net.Inst.Family, m, fd.Kind)
+		shown[string(m)+"/rest-states"] = len(names)
+		first[key] = example{Instance: b.inst, Finding: fd, Results: b.results, Findings: append(slices.Clone(b.findings), fd)}
+		keys = append(keys, key)
 	}
 	for m := range shown {
 		if mode, ok := strings.CutSuffix(m, "/no-rest"); ok {

@@ -20,6 +20,7 @@
   "transient-blocked": "Routers wait without a route",
   "transient-hole": "Routers lose their route for a while",
   "repeat-update": hit ~ (" sends" if rs | length == 1 else " send") ~ " a neighbor more than one update",
+  "rest-states": "Orders of messages end in different rest states, " ~ hit ~ " forward" ~ ("s" if rs | length == 1) ~ " otherwise",
 } %}
 {% block title %}{{ title.get(f.kind, f.kind) | capitalize }} – Simulation – OBGP Lab{% endblock %}
 {% block head %}<script src="{{ static('sim-map.js') }}" defer></script><script src="{{ static('simulation.js') }}" defer></script>{% endblock %}

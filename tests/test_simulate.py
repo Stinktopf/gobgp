@@ -127,6 +127,9 @@ def test_exported_counterexamples_show_their_deviation_again(lab_files):
         if finding["kind"] == "no-convergence":  # no expect either: some orders do not rest
             assert out[mode]["converged"] < out[mode]["runs"], name
             continue
+        if finding["kind"] == "rest-states":  # nor here: the orders end in more than one state
+            assert out[mode]["rest_states"] > 1, name
+            continue
         assert out[mode]["failed"] and out[mode]["failed"][-1] > 0, name  # the lab's expect, played by the simulator
         if mode != "bgp" and finding["kind"] != "leaked":  # leaks are measured in every mode, BGP included
             assert out["bgp"]["failed"][-1] == 0, name  # BGP is the reference: it passes
@@ -793,14 +796,15 @@ def test_a_prediction_tells_how_many_orders_it_played_over_all_parts(monkeypatch
     def run(inst, seeds, **k):
         for done in range(1, seeds + 1):
             k["progress"](done, seeds)
-        return {"bgp": {"runs": seeds, "converged": 0, "failed": [], "findings": {}}}
+        return {"bgp": {"runs": seeds, "converged": seeds, "failed": [], "findings": {}, "rest_states": 2}}
 
     monkeypatch.setattr(simulate, "run", run)
     name = "sim-local-pref-bgp-no-convergence"
     e = Experiment.model_validate({"name": "x", "topologies": [name], "scenarios": [name], "runs": 1,
                                    "variants": [{"name": "bgp", "mode": "bgp"}]})
     told = []
-    simulate.predictions(e, seeds=3, workers=1, progress=lambda done, total: told.append((done, total)))
+    found = simulate.predictions(e, seeds=3, workers=1, progress=lambda done, total: told.append((done, total)))
+    assert all(p["bgp"]["rest_states"] == 2 for p in found.values())  # the most of any part
     total = told[0][1]
     assert told[0] == (0, total) and told[-1] == (total, total) and total % 3 == 0
     assert [d for d, _ in told] == sorted(d for d, _ in told)  # orders of messages, never back

@@ -1,6 +1,7 @@
 package obgpsim
 
 import (
+	"encoding/json"
 	"fmt"
 	"slices"
 )
@@ -10,7 +11,7 @@ import (
 // a path.
 type Finding struct {
 	Mode    Mode   `json:"mode"`
-	Kind    string `json:"kind"` // no-convergence, unreachable, loop, black-hole, leaked, forward-valley, transient-loop, transient-blocked, transient-hole, repeat-update
+	Kind    string `json:"kind"` // no-convergence, unreachable, loop, black-hole, leaked, forward-valley, transient-loop, transient-blocked, transient-hole, repeat-update, rest-states
 	Routers []int  `json:"routers"`
 	Detail  string `json:"detail"`
 }
@@ -444,4 +445,37 @@ func tunnelExit(inst *Instance, b int, path []uint32) int {
 		}
 	}
 	return -1
+}
+
+// RestState names the state a run came to rest in: every router's best path
+// and, with a table per neighbor, where it sends each neighbor's packets.
+// Empty for a run that did not rest. Two orders of messages that end in
+// different names ended in different rest states.
+func RestState(r Result) string {
+	if !r.Converged {
+		return ""
+	}
+	data, _ := json.Marshal(struct {
+		Best    [][]uint32
+		Ingress []map[int]Hop
+	}{r.Best, r.Ingress})
+	return string(data)
+}
+
+// Differing are the routers that forward otherwise in two rest states.
+func Differing(a, b Result) []int {
+	var out []int
+	for i := range a.Best {
+		var ia, ib map[int]Hop
+		if i < len(a.Ingress) {
+			ia = a.Ingress[i]
+		}
+		if i < len(b.Ingress) {
+			ib = b.Ingress[i]
+		}
+		if i >= len(b.Best) || !slices.Equal(a.Best[i], b.Best[i]) || fmt.Sprint(ia) != fmt.Sprint(ib) {
+			out = append(out, i)
+		}
+	}
+	return out
 }

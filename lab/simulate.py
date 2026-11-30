@@ -1079,6 +1079,8 @@ def predictions(experiment, seeds: int = PREDICTION_SEEDS, workers: int = 8, gue
                     failed[i] += n
                 if o.get("endless"):  # orders without rest proven to go on forever
                     kept["endless"] = kept.get("endless", 0) + o["endless"]
+                if o.get("rest_states"):  # the most different states the orders of one part came to rest in
+                    kept["rest_states"] = max(kept.get("rest_states", 0), o["rest_states"])
                 if "findings" in o:  # looked at the way, also where it found nothing
                     kept.setdefault("findings", {})
                 for finding, n in (o.get("findings") or {}).items():  # in how many orders, e.g. transient-loop

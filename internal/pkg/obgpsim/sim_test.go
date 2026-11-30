@@ -1033,3 +1033,31 @@ func TestHolesOnTheWayFollowPacketsByIngress(t *testing.T) {
 	}
 	t.Fatal("no NS-BGP network has a hole on the way while every router keeps a route of its own")
 }
+
+// The order of messages decides where OBGP comes to rest: in some network two
+// orders end in different states, told apart by the routers that forward
+// otherwise. A run without rest has no rest state.
+func TestOrdersOfMessagesMayEndInDifferentRestStates(t *testing.T) {
+	for _, inst := range Instances(familyNamed("local-pref"), 3, []int64{0}) {
+		seen := map[string]Result{}
+		for seed := int64(1); seed <= 10; seed++ {
+			inst.Seed = seed
+			r := Run(&inst, OBGP, MaxSteps)
+			if state := RestState(r); state != "" {
+				for other, before := range seen {
+					if other != state {
+						assert.NotEmpty(t, Differing(before, r))
+						return
+					}
+				}
+				seen[state] = r
+			}
+		}
+	}
+	t.Fatal("no network rests in two states")
+}
+
+func TestARunWithoutRestHasNoRestState(t *testing.T) {
+	assert.Empty(t, RestState(Result{Converged: false, Best: [][]uint32{{1}}}))
+	assert.NotEmpty(t, RestState(Result{Converged: true, Best: [][]uint32{{1}}}))
+}

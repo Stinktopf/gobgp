@@ -28,6 +28,9 @@ never comes to rest. Six routers would take days.
   relations, a forward valley, packets against the relations although the router's path follows them.
 - **Updates:** where the origin's announcement is the only change, an OBGP router that sends a neighbor
   more than one update or withdrawal (`-updates`). It tests the hypothesis that without a removal an export changes once at most.
+- **Rest states:** the orders of a network that come to rest may end in different states, every router's
+  path and, with a table per neighbor, where it sends each neighbor's packets. More than one is a case,
+  `rest-states`, with how many and the routers that forward otherwise. A prediction gives the number per mode.
 - **No rest:** a run without rest that returns to an earlier state, every session with messages served
   and a second passed, has an order without end: repeating it never rests. A run stops at 20,000
   messages otherwise and is undecided. Two states are the same where their times have the same order and their path IDs match up to renaming.
@@ -105,7 +108,7 @@ uv run lab simulate fuzz --target FuzzSoft --hours 4
 | Option | Does |
 |---|---|
 | `-out` | keeps the smallest example of each deviation per number of routers |
-| `-transient` | also checks the way to rest: loops, blocked routers, routers without a route |
+| `-transient` | also checks the way to rest: loops, blocked routers, packets that end without a route, by ingress with a table per neighbor |
 | `-tunnel` | forwards inside an AS over tunnels to the exit, as MPLS |
 | `-routers`, `-seeds`, `-family` | the largest network, the orders per network, one family only |
 | `-per-neighbor` | OBGP with a table per eBGP neighbor |

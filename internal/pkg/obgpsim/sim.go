@@ -409,9 +409,9 @@ type Result struct {
 	Transient []int `json:"transient,omitempty"`
 	// After how many delivered messages forwarding went in a circle (Looped),
 	// a router without a route waited for a route refresh (Blocked, as a
-	// router of DUAL waits while it is active), or a router had no route for a
-	// while without waiting, one it holds again at the end (Holes). Counted
-	// only with Transient.
+	// router of DUAL waits while it is active), or packets from a router that
+	// holds a route at the end ended at a router without one, by ingress
+	// where it keeps a table per neighbor (Holes). Counted only with Transient.
 	Looped  int `json:"looped,omitempty"`
 	Blocked int `json:"blocked,omitempty"`
 	Holes   int `json:"holes,omitempty"`
@@ -545,10 +545,10 @@ type network struct {
 	clock     int64
 	ticks     *rand.Rand
 	transient []int  // the first forwarding loop on the way, if any
-	had       []bool // routers that held a route at some moment, for Blocked and Holes
+	had       []bool // routers that held a route at some moment, for Blocked
 	looped    int
 	waits     [][]int // per delivered message, the routers without a route that wait for a refresh
-	losses    [][]int // per delivered message, the routers without a route that do not wait
+	losses    [][]int // per delivered message, the routers whose packets end at a router without a route
 	igp       [][]int // next hops inside an AS, for the costs now
 }
 
@@ -1090,32 +1090,44 @@ func (n *network) trace(w io.Writer, step int, s session, m message) {
 }
 
 // classify counts the moment after a delivered message as a loop, a router
-// blocked while it waits for a route refresh, or a router without a route
-// that does not wait. A router counts only once it held a route, so that the
-// first spread of the prefix is no hole.
+// blocked while it waits for a route refresh, or a hole: packets from a
+// router with a route end at a router without one. Packets are followed as
+// the lab follows them (walk, lab/forwarding.py), by ingress where a router
+// keeps a table per neighbor: there a hole is also a neighbor sent nothing,
+// though the router holds a route of its own. A router waits only once it
+// held a route, so that the first spread of the prefix is no blocking.
 func (n *network) classify() {
-	if c := n.circle(); c != nil {
+	r, igp := n.forwardingNow(), n.shortestNow()
+	var cycle, losses []int
+	for start := range r.Best {
+		if r.Best[start] == nil {
+			continue
+		}
+		_, c, hole := walk(n.inst, r, igp, start)
+		if c != nil && cycle == nil {
+			cycle = c
+		}
+		if hole {
+			losses = append(losses, start)
+		}
+	}
+	if cycle != nil {
 		if n.transient == nil {
-			n.transient = c
+			n.transient = cycle
 		}
 		n.looped++
 	}
 	if n.had == nil {
 		n.had = make([]bool, len(n.routers))
 	}
-	var waits, losses []int
+	var waits []int
 	for i := range n.routers {
 		if best := n.best(i); best != nil && !best.IsWithdraw {
 			n.had[i] = true
 			continue
 		}
-		if !n.had[i] {
-			continue
-		}
-		if d := n.routers[i].dest; d != nil && len(d.OperaWaiting()) > 0 {
+		if d := n.routers[i].dest; n.had[i] && d != nil && len(d.OperaWaiting()) > 0 {
 			waits = append(waits, i)
-		} else {
-			losses = append(losses, i)
 		}
 	}
 	n.waits, n.losses = append(n.waits, waits), append(n.losses, losses)
@@ -1133,8 +1145,8 @@ func waiting(moments [][]int) int {
 	return count
 }
 
-// passing counts the messages after which some router was without a route
-// that it holds again at the end: lost for a while, not gone.
+// passing counts the messages after which packets of some router that holds
+// a route at the end ended without one: lost for a while, not gone.
 func passing(moments [][]int, final Result) int {
 	count := 0
 	for _, routers := range moments {
@@ -1150,6 +1162,20 @@ func passing(moments [][]int, final Result) int {
 
 // circle is a forwarding loop as the routers forward now, nil for none.
 func (n *network) circle() []int {
+	return firstLoop(n.inst, n.forwardingNow(), n.shortestNow())
+}
+
+// shortestNow is the first IGP hop between the routers of each AS, as the costs are now.
+func (n *network) shortestNow() [][]int {
+	if n.igp == nil {
+		n.igp = shortest(n.inst, n.costs)
+	}
+	return n.igp
+}
+
+// forwardingNow is how the routers forward now: their best routes, and by
+// ingress where they keep a table per neighbor.
+func (n *network) forwardingNow() Result {
 	r := Result{Costs: n.costs}
 	for i := range n.routers {
 		best := n.best(i)
@@ -1165,10 +1191,7 @@ func (n *network) circle() []int {
 		r.Ingress = append(r.Ingress, n.ingress(i))
 	}
 	r.Ingress = trimIngress(r.Ingress)
-	if n.igp == nil {
-		n.igp = shortest(n.inst, n.costs)
-	}
-	return firstLoop(n.inst, r, n.igp)
+	return r
 }
 
 // meshIBGP sets up the iBGP sessions of every AS with more than one router.

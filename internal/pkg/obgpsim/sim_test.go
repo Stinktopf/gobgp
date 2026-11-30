@@ -1000,3 +1000,36 @@ func TestIngressTakesOnlyAPathSent(t *testing.T) {
 		}
 	}
 }
+
+// On the way, packets are followed as the lab follows them: by ingress where
+// a router keeps a table per neighbor. NS-BGP then has holes where no router
+// is ever without a route of its own, only a table towards a neighbor is
+// empty while that neighbor still sends packets on it.
+func TestHolesOnTheWayFollowPacketsByIngress(t *testing.T) {
+	Transient = true
+	defer func() { Transient = false }()
+	for _, name := range []string{"local-pref", "link-down", "withdraw"} {
+		for n := 3; n <= 4; n++ {
+			for _, inst := range Instances(familyNamed(name), n, []int64{1, 2, 3}) {
+				r, steps := Record(&inst, BGPPN)
+				if r.Holes == 0 {
+					continue
+				}
+				had, kept := make([]bool, inst.Routers), true
+				for _, st := range steps {
+					for i, rs := range st.Routers {
+						if rs.Best != nil {
+							had[i] = true
+						} else if had[i] {
+							kept = false
+						}
+					}
+				}
+				if kept {
+					return
+				}
+			}
+		}
+	}
+	t.Fatal("no NS-BGP network has a hole on the way while every router keeps a route of its own")
+}

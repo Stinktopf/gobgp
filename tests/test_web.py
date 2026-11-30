@@ -964,6 +964,28 @@ def test_a_result_the_simulator_answers_again_waits_with_how_far_and_opens_once_
     assert r.headers.get("HX-Refresh") == "true"
 
 
+def test_a_finished_result_can_be_asked_the_simulator_again_from_its_page(client, monkeypatch):
+    import json
+
+    from lab import results, simulate
+
+    path = results.PRIVATE / "t-ask"
+    path.mkdir(parents=True)
+    e = Experiment.load(config.path("lab-smoke"))
+    (path / "dataset.json").write_text(json.dumps({"experiment": e.model_dump(mode="json"), "commits": {v.name: "c0ffee" for v in e.variants},
+                                                   "created": "2026-01-01", "versions": {}, "predictions": {}}))
+    dataset = results.Dataset(path)
+    dataset.write_status({"state": "finished", "total": 2, "done": 2, "current": None})
+    asked = []
+    monkeypatch.setattr(simulate, "predict_again_in_background", lambda d, answered=None: asked.append(d.name))
+    assert "/results/t-ask/predict-again" in client.get("/results/t-ask/partials/header", headers={"HX-Request": "true"}).text
+    r = client.post("/results/t-ask/predict-again", follow_redirects=False)
+    assert r.status_code == 303 and r.headers["location"] == "/results/t-ask" and asked == ["t-ask"]
+    dataset.write_status({"state": "running", "total": 2, "done": 1, "current": None})
+    r = client.post("/results/t-ask/predict-again", follow_redirects=False)
+    assert "error=" in r.headers["location"] and asked == ["t-ask"]
+
+
 def test_the_previews_know_each_router_s_as_as_the_editor_does():
     # Without the AS, every router counted as one AS: BAD GADGET drew as a square, not a triangle round its origin.
     from lab.web.context import thumbnails

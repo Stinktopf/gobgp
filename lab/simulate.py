@@ -67,6 +67,7 @@ of the lab, never one run with one seed.
 """
 
 import json
+import logging
 import os
 import shutil
 import subprocess
@@ -982,7 +983,6 @@ def predictions(experiment, seeds: int = PREDICTION_SEEDS, workers: int = 8, gue
     begins, so that its runs are judged against the simulator. With only,
     just those keys and modes, see more_orders. progress(done, total) is
     told after each part played."""
-    import threading
     from concurrent.futures import ThreadPoolExecutor
 
     wanted = {sim_mode(v) for v in experiment.variants if not mixed(v)}
@@ -1081,6 +1081,32 @@ def predictions(experiment, seeds: int = PREDICTION_SEEDS, workers: int = 8, gue
 
 # Results the simulator answers again in this process, with how far: their page waits for it.
 AGAIN: dict[str, dict] = {}
+_again_threads: dict = {}  # the thread of each, so that a second ask waits for the same answer
+
+
+def predict_again_in_background(dataset, answered=None):
+    """Starts predict_again for a result in a thread of its own, or finds the
+    one that already answers it. answered() is told once it answered. The
+    thread keeps what went wrong in its errors."""
+    if (thread := _again_threads.get(dataset.name)) is not None:
+        return thread
+
+    def ask() -> None:
+        try:
+            predict_again(dataset)
+            if answered:
+                answered()
+        except Exception as e:  # told to whoever waits, else in the log
+            thread.errors.append(e)
+            logging.getLogger(__name__).warning("predicting %s again failed: %s", dataset.name, e)
+        finally:
+            _again_threads.pop(dataset.name, None)
+
+    thread = threading.Thread(target=ask, name=f"predict-again {dataset.name}", daemon=True)
+    thread.errors = []
+    _again_threads[dataset.name] = thread
+    thread.start()
+    return thread
 
 
 def predict_again(dataset) -> dict:

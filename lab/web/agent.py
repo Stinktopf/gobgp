@@ -9,9 +9,7 @@ runs. With a token that asks first, each change waits for a person."""
 import functools
 import hashlib
 import inspect
-import logging
 import re
-import threading
 from contextvars import ContextVar
 
 from pydantic import ValidationError
@@ -658,7 +656,6 @@ def _mapping(text: str) -> dict:
 PREDICT_SEEDS_MAX, PREDICT_TIMEOUT_S = 100, 600
 
 
-_predicting: dict[str, threading.Thread] = {}  # results the simulator answers again, one at a time each
 PREDICT_AGAIN_WAIT_S = 30  # how long a call waits for the answer before it says it goes on
 
 
@@ -669,26 +666,12 @@ def predict_again(name: str) -> dict:
     verdict once the answer came within half a minute, else that it goes on: the verdict is then in result. A second
     call while it goes on waits for the same answer."""
     dataset = _result(name)
-    errors: list[Exception] = []
-
-    def ask() -> None:
-        try:
-            simulate.predict_again(dataset)
-            tokens.record(f"predicted {name} again")
-        except Exception as e:  # told to a call still waiting, else in the log
-            errors.append(e)
-            logging.getLogger(__name__).warning("predicting %s again failed: %s", name, e)
-        finally:
-            _predicting.pop(name, None)
-
-    if (thread := _predicting.get(name)) is None:
-        thread = _predicting[name] = threading.Thread(target=ask, name=f"predict-again {name}", daemon=True)
-        thread.start()
+    thread = simulate.predict_again_in_background(dataset, lambda: tokens.record(f"predicted {name} again"))
     thread.join(PREDICT_AGAIN_WAIT_S)
     if thread.is_alive():
         return {"result": name, "state": "predicting", "note": "The simulator still answers. Its verdict is in result once it is done."}
-    if errors:
-        raise ValueError(str(errors[0])) from errors[0]
+    if thread.errors:
+        raise ValueError(str(thread.errors[0])) from thread.errors[0]
     return {"result": name, "verdict": verdict(dataset)}
 
 

@@ -11,6 +11,9 @@
     {% if source and not live %}
     <form method="post" action="/experiments/{{ source }}/start">{% if cluster_off %}<input type="hidden" name="start_cluster" value="1">{% endif %}<button class="btn" data-tip="Runs {{ source }} again, as its file is now" data-tip-align="end" data-confirm="Run {{ source }} again?" data-confirm-text="As its file is now.{% if cluster_off %} The cluster is switched off and starts too.{% endif %}" data-confirm-safe>{{ icon("play") }}Run again</button></form>
     {% endif %}
+    {% if not live and status.state != "running" and not result.meta.imported and result.state != "legacy" %}
+    <form method="post" action="/results/{{ result.name }}/predict-again"><button class="btn" data-tip="Plays every cell again with the simulator as it is now, then judges the runs anew" data-tip-align="end" data-confirm="Ask the simulator again for {{ result.name }}?" data-confirm-text="It plays every cell again at the lowest priority, which takes minutes. The verdict follows its answer." data-confirm-safe>Ask the simulator again</button></form>
+    {% endif %}
     {% set z = result.zenodo %}
     {% if result.state == "private" and status.state == "finished" and not result.meta.imported and not live %}
     <form method="post" action="/results/{{ result.name }}/archive"><button class="btn" data-tip="Freezes it for Zenodo" data-confirm="Archive {{ result.name }}?" data-confirm-text="Its samples are packed smaller and a manifest lists every file. It no longer runs on and cannot be deleted until it is unarchived." data-confirm-safe>Archive</button></form>

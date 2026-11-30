@@ -595,6 +595,16 @@ def resume(name: str, start_cluster: bool = Form(False)):
     return RedirectResponse(f"/results/{name}" + (f"?{urlencode({'error': problem})}" if problem else ""), 303)
 
 
+@router.post("/results/{name}/predict-again")
+def result_predict_again(name: str):
+    """Asks the simulator again for a result that does not run: its page waits for the answer, then judges anew."""
+    dataset = find(name)
+    if dataset.status.get("state") in ("running", "queued") or name in jobs.queue():
+        return RedirectResponse(f"/results/{name}?{urlencode({'error': 'It runs or waits in the queue: it keeps the predictions it began with.'})}", 303)
+    simulate.predict_again_in_background(dataset)
+    return RedirectResponse(f"/results/{name}", 303)
+
+
 @router.post("/results/{name}/archive")
 async def result_archive(name: str):
     """Archives a finished private result, see lab/archive.py."""

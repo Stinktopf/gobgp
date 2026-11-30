@@ -770,17 +770,17 @@ def test_an_agent_is_told_when_predicting_again_goes_on(monkeypatch):
     from lab.web import agent
 
     release, calls = threading.Event(), []
-    monkeypatch.setattr(agent, "_result", lambda name: name)
+    monkeypatch.setattr(agent, "_result", lambda name: type("D", (), {"name": name})())
     monkeypatch.setattr(agent, "verdict", lambda d: {"passed": True})
     monkeypatch.setattr(agent.tokens, "record", lambda text: None)
-    monkeypatch.setattr(simulate, "predict_again", lambda d: calls.append(d) or release.wait(5))
+    monkeypatch.setattr(simulate, "predict_again", lambda d: calls.append(d.name) or release.wait(5))
     monkeypatch.setattr(agent, "PREDICT_AGAIN_WAIT_S", 0.05)
     assert agent.predict_again("r")["state"] == "predicting"
     assert agent.predict_again("r")["state"] == "predicting" and calls == ["r"]  # the same answer, not a second
     release.set()
     monkeypatch.setattr(agent, "PREDICT_AGAIN_WAIT_S", 5)
     assert agent.predict_again("r") == {"result": "r", "verdict": {"passed": True}}  # the answer under way, or a new one
-    for thread in list(agent._predicting.values()):
+    for thread in list(simulate._again_threads.values()):
         thread.join(5)
     assert agent.predict_again("r") == {"result": "r", "verdict": {"passed": True}} and len(calls) >= 2
     monkeypatch.setattr(simulate, "predict_again", lambda d: (_ for _ in ()).throw(ValueError("r runs")))

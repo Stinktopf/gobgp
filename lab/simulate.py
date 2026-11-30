@@ -1104,8 +1104,8 @@ def differs(dataset) -> dict[str, set[str]]:
             continue
         rested = analysis.rested(run, metrics.get(str(key)))
         always = p["converged"] == p["runs"] and p.get("settled", p["converged"]) == p["runs"]  # at the end and at every step
-        # With an MRAI a run at rest where the simulator never rests is no problem: the simulator coalesces without the timer.
-        if rested is False and always or rested is True and p["converged"] == 0 and not dataset.experiment.bgp.mrai \
+        # With an MRAI rest contradicts the simulator in neither direction: it coalesces without the timer.
+        if (rested is False and always or rested is True and p["converged"] == 0) and not dataset.experiment.bgp.mrai \
                 or (key.topology, key.variant, key.scenario, key.index) in unforeseen:
             variant = next(v for v in dataset.experiment.variants if v.name == key.variant)
             name, _ = stored(dataset.meta["predictions"], key, sim_mode(variant))
@@ -1484,10 +1484,10 @@ def agreement(dataset) -> dict:
         c["simulator"] = _without_rest(c["orders_without_rest"], c["orders"]) if translated else None
         c["lab"] = _without_rest(c["runs_without_rest"], c["measured"]) if c["measured"] else None
         c["signal"] = None
-        if translated and c["lab"]:
+        if translated and c["lab"] and not e.bgp.mrai:
             if c["simulator"] == "never" and c["runs_without_rest"]:
                 c["signal"] = "the lab found no rest where the simulator always rested"
-            elif c["simulator"] == "always" and c["runs_without_rest"] < c["measured"] and not e.bgp.mrai:
+            elif c["simulator"] == "always" and c["runs_without_rest"] < c["measured"]:
                 c["signal"] = "the lab came to rest where the simulator never rested" + (
                     f", {c['busy']} of its orders only still busy at the bound, not shown to go on forever" if c["busy"] else "")
         out.append(c)

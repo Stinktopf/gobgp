@@ -171,7 +171,7 @@ not measured.
 With an MRAI, rest is not predictable. The simulator plays the MRAI as coalescing, without its timer
 ([details](simulator.md#lab-steps-in-the-simulator)). A run without rest is then
 predicted where the simulator showed it and not judged otherwise, and a run at rest where the simulator never rests is
-not a problem. Checks, lost routes and loops stay judged.
+not a problem. The agreement of simulator and lab then gives no signal on rest. Checks, lost routes and loops stay judged.
 
 - **Error:** a run without samples.
 - **Not measured:** a completed run without a rest value, e.g. when its samples after the last step span

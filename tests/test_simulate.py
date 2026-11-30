@@ -597,6 +597,10 @@ def test_simulator_and_lab_agree_only_in_never_sometimes_and_always(monkeypatch)
     assert cells["hybrid-rp"]["simulator"] is None and cells["hybrid-rp"]["why_not"] == "no prediction"
     assert found["per_variant"]["bgp"]["answers"] == {"simulator sometimes, lab sometimes": 1}
     assert found["per_variant"]["obgp-rp"]["signals"] == 1 and found["per_variant"]["hybrid-rp"]["not_translated"] == 1
+    # With an MRAI the simulator coalesces without the timer: rest gives no signal in either direction.
+    dataset.experiment = e.model_copy(update={"bgp": e.bgp.model_copy(update={"mrai": 30})})
+    cells = {c["variant"]: c for c in simulate.agreement(dataset)["cells"]}
+    assert cells["obgp-rp"]["simulator"] == "never" and cells["obgp-rp"]["signal"] is None
 
 
 def test_simulator_and_lab_agree_on_deviations_at_rest(monkeypatch):

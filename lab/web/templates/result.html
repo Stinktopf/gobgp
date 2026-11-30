@@ -13,7 +13,7 @@
 {% endblock %}
 {% block content %}
 {% set live = status.state == "running" or queued %}
-<div {% if live %}hx-get="/results/{{ result.name }}/partials/header" hx-trigger="every 3s [document.visibilityState === 'visible']" hx-swap="morph:innerHTML"{% endif %}>
+<div {% if live or predicting %}hx-get="/results/{{ result.name }}/partials/header{{ '?predicting=1' if predicting }}" hx-trigger="every 3s [document.visibilityState === 'visible']" hx-swap="morph:innerHTML"{% endif %}>
   {% include "partials/result-header.html" %}
 </div>
 {{ problem(error) }}

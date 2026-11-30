@@ -6,6 +6,7 @@
   {% if result.meta.imported and result.state != "legacy" %}<span data-tip="Imported from the former scripts, not judged">{{ state_badge("legacy") }}</span>{% endif %}
   {% if status.state != "finished" %}{{ state_badge("queued" if queued and status.state not in ("running", "failed", "stopped") else status.state) }}{% endif %}
   {% if status.state in ("failed", "stopped") and status.phase %}<span class="muted text-sm">The lab is {{ status.phase }}.</span>{% endif %}
+  {% if predicting %}<span class="muted text-sm">The simulator answers again. The verdict follows.</span>{% endif %}
   <div class="ml-auto flex items-center gap-2">
     {% set live = status.state == "running" or queued and status.state not in ("failed", "stopped") %}
     {% if source and not live %}

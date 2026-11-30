@@ -940,6 +940,27 @@ def test_a_failed_result_says_failed_at_once_and_what_the_lab_does_meanwhile(cli
     assert "queued" not in header and "The lab is removing the routers." in header
 
 
+def test_a_result_the_simulator_answers_again_says_so_and_reloads_once_it_answered(client):
+    import json
+
+    from lab import results, simulate
+
+    path = results.PRIVATE / "t-again"
+    path.mkdir(parents=True)
+    e = Experiment.load(config.path("lab-smoke"))
+    (path / "dataset.json").write_text(json.dumps({"experiment": e.model_dump(mode="json"), "commits": {v.name: "c0ffee" for v in e.variants},
+                                                   "created": "2026-01-01", "versions": {}, "predictions": {}}))
+    results.Dataset(path).write_status({"state": "finished", "total": 2, "done": 2, "current": None})
+    simulate.AGAIN.add("t-again")
+    try:
+        r = client.get("/results/t-again/partials/header?predicting=1", headers={"HX-Request": "true"})
+        assert r.status_code == 200 and "The simulator answers again." in r.text  # polled on, not ended with 286
+    finally:
+        simulate.AGAIN.discard("t-again")
+    r = client.get("/results/t-again/partials/header?predicting=1", headers={"HX-Request": "true"})
+    assert r.headers.get("HX-Refresh") == "true"
+
+
 def test_the_previews_know_each_router_s_as_as_the_editor_does():
     # Without the AS, every router counted as one AS: BAD GADGET drew as a square, not a triangle round its origin.
     from lab.web.context import thumbnails

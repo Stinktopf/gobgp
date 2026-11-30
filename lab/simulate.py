@@ -1064,6 +1064,9 @@ def predictions(experiment, seeds: int = PREDICTION_SEEDS, workers: int = 8, gue
     return result
 
 
+AGAIN: set[str] = set()  # results the simulator answers again in this process, shown on their page
+
+
 def predict_again(dataset) -> dict:
     """Asks the simulator again for a result that does not run, e.g. after the
     translation was corrected, and keeps its answer: the runs are judged
@@ -1071,9 +1074,13 @@ def predict_again(dataset) -> dict:
     at the lowest priority, as a result may run beside it."""
     if dataset.status.get("state") == "running":
         raise ValueError(f"{dataset.name} runs: it keeps the predictions it began with")
-    found = predictions(dataset.experiment, workers=2, guest=True)
-    dataset.update(predictions=found)
-    more_orders(dataset)
+    AGAIN.add(dataset.name)
+    try:
+        found = predictions(dataset.experiment, workers=2, guest=True)
+        dataset.update(predictions=found)
+        more_orders(dataset)
+    finally:
+        AGAIN.discard(dataset.name)
     return dataset.meta["predictions"]
 
 

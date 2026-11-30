@@ -110,6 +110,7 @@ def result_context(dataset: Dataset, tab: str, topology: str = "", scenario: str
         "experiment": experiment,
         "status": status,
         "queued": dataset.name in jobs.queue(),
+        "predicting": dataset.name in simulate.AGAIN,
         # The experiment file it was made from, if it is still there.
         "source": experiment.name if config.path_ok(experiment.name) and config.path(experiment.name).exists() else None,
         "topology": topology,
@@ -463,12 +464,15 @@ def result_analysing(request: Request, name: str):
 
 
 @router.get("/results/{name}/partials/header", response_class=HTMLResponse)
-def result_header(request: Request, name: str):
+def result_header(request: Request, name: str, predicting: bool = False):
     if not (dataset := Dataset.find(name)):
         return gone()
+    if predicting and name not in simulate.AGAIN:
+        return HTMLResponse("", headers={"HX-Refresh": "true"})  # the simulator answered: the whole page, judged anew
     if measuring(dataset):
         return Response(status_code=204)  # htmx keeps what it shows until the new runs are measured
-    return still(dataset, render(request, "partials/result-header.html", **result_context(dataset, "")))
+    response = render(request, "partials/result-header.html", **result_context(dataset, ""))
+    return response if name in simulate.AGAIN else still(dataset, response)
 
 
 @router.get("/results/{name}/partials/{tab}", response_class=HTMLResponse)

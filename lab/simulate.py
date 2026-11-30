@@ -974,13 +974,15 @@ def stored(predictions: dict, key, mode: str | None) -> tuple[str, dict]:
 
 
 def predictions(experiment, seeds: int = PREDICTION_SEEDS, workers: int = 8, guest: bool = False,
-                only: dict[str, set[str]] | None = None, timeout: float = 3600) -> dict:
+                only: dict[str, set[str]] | None = None, timeout: float = 3600, progress=None) -> dict:
     """What the simulator expects of every topology and scenario of an
     experiment, per mode of its variants: in how many orders of messages
     the routes came to rest, over every part (origin and life of a prefix).
     Where the simulator cannot play it, why not. Asked once as a result
     begins, so that its runs are judged against the simulator. With only,
-    just those keys and modes, see more_orders."""
+    just those keys and modes, see more_orders. progress(done, total) is
+    told after each part played."""
+    import threading
     from concurrent.futures import ThreadPoolExecutor
 
     wanted = {sim_mode(v) for v in experiment.variants if not mixed(v)}
@@ -1023,7 +1025,18 @@ def predictions(experiment, seeds: int = PREDICTION_SEEDS, workers: int = 8, gue
             for _, inst in parts:
                 jobs.append((key, inst, None, False, names))
 
+    played, lock = [0], threading.Lock()
+
     def play(job):
+        try:
+            return play_one(job)
+        finally:
+            if progress:
+                with lock:
+                    played[0] += 1
+                    progress(played[0], len(jobs))
+
+    def play_one(job):
         key, inst, reasons, pn, names = job
         if inst is None:  # the reasons of a mixed mode are its own: the pure modes may play
             return key, {m: {"unsupported": reasons} for m in names} if names else {"unsupported": reasons}
@@ -1035,6 +1048,8 @@ def predictions(experiment, seeds: int = PREDICTION_SEEDS, workers: int = 8, gue
             return key, {m: o for m, o in out.items() if m in names}
         return key, {m: o for m, o in out.items() if m in wanted and (only is None or m in only[key])}
 
+    if progress:
+        progress(0, len(jobs))
     result: dict = {}
     with ThreadPoolExecutor(max_workers=workers) as pool:
         for key, found in pool.map(play, jobs):
@@ -1064,7 +1079,8 @@ def predictions(experiment, seeds: int = PREDICTION_SEEDS, workers: int = 8, gue
     return result
 
 
-AGAIN: set[str] = set()  # results the simulator answers again in this process, shown on their page
+# Results the simulator answers again in this process, with how far: their page waits for it.
+AGAIN: dict[str, dict] = {}
 
 
 def predict_again(dataset) -> dict:
@@ -1074,13 +1090,18 @@ def predict_again(dataset) -> dict:
     at the lowest priority, as a result may run beside it."""
     if dataset.status.get("state") == "running":
         raise ValueError(f"{dataset.name} runs: it keeps the predictions it began with")
-    AGAIN.add(dataset.name)
+    state = AGAIN[dataset.name] = {"phase": "every cell", "done": 0, "total": 0}
+
+    def told(done: int, total: int) -> None:
+        state.update(done=done, total=total)
+
     try:
-        found = predictions(dataset.experiment, workers=2, guest=True)
+        found = predictions(dataset.experiment, workers=2, guest=True, progress=told)
         dataset.update(predictions=found)
-        more_orders(dataset)
+        state.update(phase="more orders", done=0, total=0)
+        more_orders(dataset, progress=told)
     finally:
-        AGAIN.discard(dataset.name)
+        AGAIN.pop(dataset.name, None)
     return dataset.meta["predictions"]
 
 
@@ -1120,14 +1141,14 @@ def differs(dataset) -> dict[str, set[str]]:
     return out
 
 
-def more_orders(dataset, seeds: int = MORE_ORDERS) -> dict[str, set[str]]:
+def more_orders(dataset, seeds: int = MORE_ORDERS, progress=None) -> dict[str, set[str]]:
     """Plays the predictions the runs contradict in seeds orders of messages,
     the 20 of the prediction among them, and keeps the answer in their place.
     Returns what it played again."""
     again = dict(list(differs(dataset).items())[:MORE_ORDERS_KEYS])
     if not again:
         return again
-    found = predictions(dataset.experiment, seeds, workers=2, guest=True, only=again, timeout=MORE_ORDERS_S)
+    found = predictions(dataset.experiment, seeds, workers=2, guest=True, only=again, timeout=MORE_ORDERS_S, progress=progress)
     kept = dataset.meta["predictions"]
     for key, modes in found.items():
         if "unsupported" in modes:  # a part timed out: the prediction of 20 orders over every part stays

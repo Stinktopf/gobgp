@@ -524,8 +524,8 @@ def test_graceful_restart_keeps_stale_routes_on_both_sides(monkeypatch):
 
 def test_a_result_that_does_not_run_is_predicted_again(monkeypatch):
     calls = []
-    monkeypatch.setattr(simulate, "predictions", lambda e, workers=8, guest=False: calls.append((workers, guest)) or {"t|s": {"bgp": {"converged": 1, "settled": 0, "runs": 1}}})
-    monkeypatch.setattr(simulate, "more_orders", lambda d: calls.append("more"))
+    monkeypatch.setattr(simulate, "predictions", lambda e, workers=8, guest=False, progress=None: calls.append((workers, guest)) or {"t|s": {"bgp": {"converged": 1, "settled": 0, "runs": 1}}})
+    monkeypatch.setattr(simulate, "more_orders", lambda d, progress=None: calls.append("more"))
     kept = {}
     dataset = type("D", (), {"name": "r", "experiment": None, "status": {"state": "finished"}, "update": lambda self, **f: kept.update(f)})()
     dataset.meta = kept
@@ -555,7 +555,7 @@ def test_a_run_that_contradicts_the_prediction_gets_more_orders_first(monkeypatc
                                                          for k in keys})
     asked = []
 
-    def predictions(experiment, seeds, workers=8, guest=False, only=None, timeout=3600):
+    def predictions(experiment, seeds, workers=8, guest=False, only=None, timeout=3600, progress=None):
         asked.append((seeds, only))
         return {"t|s": {"bgp": {"converged": 990, "settled": 990, "runs": 1000}}}
     monkeypatch.setattr(simulate, "predictions", predictions)
@@ -786,3 +786,26 @@ def test_an_agent_is_told_when_predicting_again_goes_on(monkeypatch):
     monkeypatch.setattr(simulate, "predict_again", lambda d: (_ for _ in ()).throw(ValueError("r runs")))
     with pytest.raises(ValueError, match="r runs"):
         agent.predict_again("r")
+
+
+def test_a_result_answered_again_tells_how_far_and_is_forgotten_once_answered(monkeypatch):
+    seen = []
+
+    def predictions(experiment, *a, progress=None, **k):
+        progress(0, 2)
+        progress(2, 2)
+        seen.append(dict(simulate.AGAIN["x"]))
+        return {}
+
+    def more_orders(dataset, progress=None):
+        progress(1, 3)
+        seen.append(dict(simulate.AGAIN["x"]))
+
+    monkeypatch.setattr(simulate, "predictions", predictions)
+    monkeypatch.setattr(simulate, "more_orders", more_orders)
+    meta = {}
+    dataset = type("D", (), {"name": "x", "status": {"state": "finished"}, "experiment": None, "meta": meta,
+                             "update": lambda self, **k: meta.update(k)})()
+    simulate.predict_again(dataset)
+    assert seen == [{"phase": "every cell", "done": 2, "total": 2}, {"phase": "more orders", "done": 1, "total": 3}]
+    assert "x" not in simulate.AGAIN

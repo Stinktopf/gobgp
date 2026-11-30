@@ -940,7 +940,7 @@ def test_a_failed_result_says_failed_at_once_and_what_the_lab_does_meanwhile(cli
     assert "queued" not in header and "The lab is removing the routers." in header
 
 
-def test_a_result_the_simulator_answers_again_says_so_and_reloads_once_it_answered(client):
+def test_a_result_the_simulator_answers_again_waits_with_how_far_and_opens_once_it_answered(client):
     import json
 
     from lab import results, simulate
@@ -951,13 +951,16 @@ def test_a_result_the_simulator_answers_again_says_so_and_reloads_once_it_answer
     (path / "dataset.json").write_text(json.dumps({"experiment": e.model_dump(mode="json"), "commits": {v.name: "c0ffee" for v in e.variants},
                                                    "created": "2026-01-01", "versions": {}, "predictions": {}}))
     results.Dataset(path).write_status({"state": "finished", "total": 2, "done": 2, "current": None})
-    simulate.AGAIN.add("t-again")
+    simulate.AGAIN["t-again"] = {"phase": "every cell", "done": 3, "total": 12}
     try:
-        r = client.get("/results/t-again/partials/header?predicting=1", headers={"HX-Request": "true"})
-        assert r.status_code == 200 and "The simulator answers again." in r.text  # polled on, not ended with 286
+        page = client.get("/results/t-again").text
+        assert "Asking the simulator again" in page and "Every cell: 3 of 12 parts played" in page
+        simulate.AGAIN["t-again"] = {"phase": "more orders", "done": 1, "total": 4}
+        r = client.get("/results/t-again/analysing", headers={"HX-Request": "true"})
+        assert "More orders where runs differ: 1 of 4 parts played" in r.text
     finally:
-        simulate.AGAIN.discard("t-again")
-    r = client.get("/results/t-again/partials/header?predicting=1", headers={"HX-Request": "true"})
+        simulate.AGAIN.pop("t-again", None)
+    r = client.get("/results/t-again/analysing", headers={"HX-Request": "true"})
     assert r.headers.get("HX-Refresh") == "true"
 
 

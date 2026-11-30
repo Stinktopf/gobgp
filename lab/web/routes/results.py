@@ -110,7 +110,6 @@ def result_context(dataset: Dataset, tab: str, topology: str = "", scenario: str
         "experiment": experiment,
         "status": status,
         "queued": dataset.name in jobs.queue(),
-        "predicting": dataset.name in simulate.AGAIN,
         # The experiment file it was made from, if it is still there.
         "source": experiment.name if config.path_ok(experiment.name) and config.path(experiment.name).exists() else None,
         "topology": topology,
@@ -436,6 +435,9 @@ def result(request: Request, name: str, tab: str = "runs", metric: str = "",
     tab = OLD_TABS.get(tab, tab)
     tab = tab if tab in TABS else "runs"
     dataset = find(name)
+    # The simulator answers again: judged anew once it answered, the page waits for it as for the analysis.
+    if name in simulate.AGAIN:
+        return render(request, "result-analysing.html", nav="results", result=dataset, again=simulate.AGAIN[name])
     # Runs to measure, e.g. new ones or after a new version of the metrics: the page opens at once and shows how far it is.
     if measuring(dataset):
         return render(request, "result-analysing.html", nav="results", result=dataset, progress=analysis.PROGRESS.get(str(dataset.path)))
@@ -456,23 +458,23 @@ def measuring(dataset: Dataset) -> bool:
 
 @router.get("/results/{name}/analysing", response_class=HTMLResponse)
 def result_analysing(request: Request, name: str):
-    """How far the analysis of a result is, polled by its waiting page, which reloads once it is done."""
+    """How far the analysis of a result is, or the simulator's new answer, polled by its waiting page, which
+    reloads once it is done."""
     dataset = find(name)
+    if (again := simulate.AGAIN.get(name)) is not None:
+        return render(request, "partials/analysing.html", result=dataset, again=again)
     if (progress := analysis.PROGRESS.get(str(dataset.path))) is None:
         return HTMLResponse("", headers={"HX-Refresh": "true"})
     return render(request, "partials/analysing.html", result=dataset, progress=progress)
 
 
 @router.get("/results/{name}/partials/header", response_class=HTMLResponse)
-def result_header(request: Request, name: str, predicting: bool = False):
+def result_header(request: Request, name: str):
     if not (dataset := Dataset.find(name)):
         return gone()
-    if predicting and name not in simulate.AGAIN:
-        return HTMLResponse("", headers={"HX-Refresh": "true"})  # the simulator answered: the whole page, judged anew
     if measuring(dataset):
         return Response(status_code=204)  # htmx keeps what it shows until the new runs are measured
-    response = render(request, "partials/result-header.html", **result_context(dataset, ""))
-    return response if name in simulate.AGAIN else still(dataset, response)
+    return still(dataset, render(request, "partials/result-header.html", **result_context(dataset, "")))
 
 
 @router.get("/results/{name}/partials/{tab}", response_class=HTMLResponse)

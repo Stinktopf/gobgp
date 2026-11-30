@@ -6,8 +6,13 @@
   <h1 class="mr-auto font-mono text-2xl font-semibold tracking-tight break-all">{{ result.name }}</h1>
 {% endcall %}
 <section class="card max-w-xl space-y-3 p-5">
+  {% if again %}
+  <h2 class="section-title flex items-center gap-2"><span class="spinner" aria-hidden="true"></span>Asking the simulator again</h2>
+  <p class="muted text-sm">The simulator plays every cell again, then more orders where runs differ. The runs are judged against its new answer. The result opens once it answered.</p>
+  {% else %}
   <h2 class="section-title flex items-center gap-2"><span class="spinner" aria-hidden="true"></span>Analysing the runs</h2>
   <p class="muted text-sm">The lab computes each run's metrics from its samples, again when a version changes a metric. The result opens when every run is done.</p>
+  {% endif %}
   {% include "partials/analysing.html" %}
 </section>
 {% endblock %}

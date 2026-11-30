@@ -94,9 +94,10 @@
 {# Delete, asked first in the dialog of the page; disabled with the reason
    while something uses it or it cannot be deleted now. #}
 {# The state of a result in a list: its phase while it runs, then its verdict once known. #}
-{% macro result_state(dataset, verdict, analysing) -%}
+{% macro result_state(dataset, verdict, analysing, answering=none) -%}
 {% set state = dataset.status.get("state") or "stopped" %}
-{%- if state != "finished" %}{{ state_badge(state) }}
+{%- if answering %}<span data-tip="The simulator answers it again{{ ', next in the queue' if answering == 'queued' }}" data-tip-align="end">{{ state_badge(answering) }}</span>
+{%- elif state != "finished" %}{{ state_badge(state) }}
 {%- elif verdict and verdict.passed %}{{ state_badge("passed") }}
 {%- elif verdict and verdict.passed == false %}<span data-tip="{{ verdict.reasons | join(', ') }}" data-tip-align="end">{{ state_badge("did not pass") }}</span>
 {%- elif dataset.meta.imported %}<span data-tip="Imported from the former scripts, not judged" data-tip-align="end">{{ state_badge("legacy") }}</span>

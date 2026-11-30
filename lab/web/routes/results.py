@@ -415,7 +415,8 @@ def results(request: Request, show: str = "all", error: str = ""):
     every = sorted(every, key=lambda d: d.name not in starred)  # starred first, each part in its order
     return render(request, "results.html", nav="results", results=pick(every), older=pick(older), remote=remote, show=show, verdicts=verdicts,
                   sizes=sizes, storage=storage(used), error=error, starred=starred, notes=marks.counts("result"),
-                  analysing={d.name for d in every if str(d.path) in analysis.PROGRESS})
+                  analysing={d.name for d in every if str(d.path) in analysis.PROGRESS},
+                  answering={d.name: a["state"] for d in every if (a := waiting_again(d))})
 
 
 

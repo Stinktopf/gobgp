@@ -48,9 +48,14 @@ def _progress(dataset: Dataset) -> dict:
 
 
 def status() -> dict:
-    """The queue, the running result with its run, attempt and phase, the cluster and the host."""
+    """The queue, the running result with its run, attempt and phase, or the simulator answering a result again with
+    how many orders it played, the cluster and the host."""
     active = jobs.active()
     running = None
+    if not active and (answering := jobs.answering()):
+        a = simulate.again(answering) or {}
+        running = {"result": answering.name, "state": "running", "simulator": True, "phase": a.get("phase"),
+                   "orders_played": a.get("done"), "orders": a.get("total")}
     if active:
         s = active.status
         # A result that ended still holds the cluster while the lab cleans up: its state says so, its phase what the lab does.

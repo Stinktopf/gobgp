@@ -409,6 +409,13 @@ def test_the_simulator_s_new_answer_runs_first_in_the_queue_alone_and_can_be_sto
     assert jobs.answering().name == "t-done" and jobs.active() is None
     jobs._step()
     assert len(started) == 1
+    from lab.web import agent
+
+    monkeypatch.setattr(agent, "jobs", jobs)
+    monkeypatch.setattr(agent.host, "now", lambda: {})
+    simulate.again_changed(done, phase="every cell", done=3, total=80)
+    assert agent.status()["running"] == {"result": "t-done", "state": "running", "simulator": True, "phase": "every cell",
+                                         "orders_played": 3, "orders": 80}
     killed = []
     monkeypatch.setattr(J.os, "kill", lambda pid, sig: killed.append(pid))
     jobs.stop("again:t-done")

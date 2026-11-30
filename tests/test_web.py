@@ -960,9 +960,10 @@ def test_a_result_the_simulator_answers_again_waits_in_the_queue_with_how_far(cl
     r = client.post("/results/t-again/predict-again", follow_redirects=False)
     assert r.status_code == 303 and r.headers["location"] == "/results/t-again" and asked == ["t-again"]
     page = client.get("/results/t-again").text
-    assert "Asking the simulator again" in page and "Waits in the queue" in page and "predict-again/stop" in page
+    assert "Asking the simulator again" in page and "Waits in the queue" in page and "predict-again/stop" in page and ">queued\n</span>" in page
+    assert "The simulator answers it again, next in the queue" in client.get("/results").text
     simulate.again_changed(dataset, state="running", phase="every cell", done=3, total=12)
-    assert "Every cell: 3 of 12 orders played" in client.get("/results/t-again/analysing", headers={"HX-Request": "true"}).text
+    assert "Every cell: 3 of 12 orders" in client.get("/results/t-again/analysing", headers={"HX-Request": "true"}).text
     # Answered: the page opens, judged anew, and tells what timed out.
     simulate.again_changed(dataset, state="answered", timed_out=["t|s"])
     assert client.get("/results/t-again/analysing", headers={"HX-Request": "true"}).headers.get("HX-Refresh") == "true"

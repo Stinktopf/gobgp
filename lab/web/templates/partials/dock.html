@@ -78,12 +78,11 @@
     {# The simulator's new answer for a result: no cluster needed. #}
     {% set share = (answering.done / answering.total) if answering.total else 0 %}
     <span class="size-2 shrink-0 animate-pulse rounded-full bg-sky-500" role="img" aria-label="Running"></span>
-    <a href="/results/{{ answering.name }}" class="min-w-0 truncate hover:underline"><span class="font-medium">Simulator answers</span> <span class="font-mono">{{ answering.name }}</span></a>
+    <a href="/results/{{ answering.name }}" class="min-w-0 truncate hover:underline" data-tip="The simulator answers it again"><span class="font-medium">Simulator</span> <span class="font-mono">{{ answering.name }}</span></a>
     <span class="muted hidden shrink-0 tabular-nums sm:inline">{{ (share * 100) | round | int }} %</span>
     <div class="hidden h-1.5 w-32 shrink-0 overflow-hidden rounded-full bg-slate-200 md:block dark:bg-slate-800">
       <div class="h-full rounded-full bg-uoft-700 dark:bg-uoft-400" style="width: {{ share * 100 }}%"></div>
     </div>
-    <span class="muted hidden min-w-0 truncate lg:inline">{{ "every cell" if answering.phase == "every cell" else "more orders where runs differ" }}</span>
     {% elif cluster_off and results_waiting %}
     <a href="/settings#cluster" class="font-medium hover:underline">Cluster switched off, start in Settings</a>
     {% elif paused %}
@@ -171,7 +170,7 @@
         <div class="dock-job-head">
           <button type="button" class="drag-handle" aria-label="Move {{ 'the simulator search' if d.search else ('the simulator answer for ' ~ d.again) if d.again else d.name }}" data-tip="Drag to reorder, or press ↑ ↓">{{ icon("grip") }}</button>
           {% if d.again %}
-          <a href="/results/{{ d.again }}" class="min-w-0 flex-1 truncate hover:underline"><span class="font-medium">Simulator answers</span> <span class="font-mono">{{ d.again }}</span></a>
+          <a href="/results/{{ d.again }}" class="min-w-0 flex-1 truncate hover:underline" data-tip="The simulator answers it again"><span class="font-medium">Simulator</span> <span class="font-mono">{{ d.again }}</span></a>
           {{ run_next(d, loop.first) }}
           <form method="post" action="/results/{{ d.again }}/predict-again/stop"><button class="btn btn-icon btn-quiet-danger" data-tip="Cancel" data-tip-align="end" aria-label="Cancel" data-confirm="Cancel the simulator's new answer?" data-confirm-text="{{ d.again }} keeps the predictions it had.">{{ icon("close") }}</button></form>
         </div>

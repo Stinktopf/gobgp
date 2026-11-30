@@ -42,7 +42,7 @@
         <td class="num muted hidden sm:table-cell">{% if s.total and s.done < s.total %}{{ s.done }}/{{ s.total }}{% elif s.total %}{{ s.total }}{% else %}{{ e.runs_total() }}{% endif %}</td>
         <td class="num muted hidden sm:table-cell">{{ sizes[r.name] | size }}</td>
         <td class="num muted hidden whitespace-nowrap sm:table-cell">{{ r.meta.created | created }}</td>
-        <td class="w-0 pr-5 text-right">{{ result_state(r, verdicts[r.name], r.name in analysing) }}</td>
+        <td class="w-0 pr-5 text-right">{{ result_state(r, verdicts[r.name], r.name in analysing, answering.get(r.name)) }}</td>
       </tr>
       {% else %}
       {% if not older and not remote %}<tr class="empty"><td colspan="7">No results yet.</td></tr>{% endif %}

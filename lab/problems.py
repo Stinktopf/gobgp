@@ -685,7 +685,9 @@ def broken(dataset: Dataset, known: dict | None = None) -> list[dict]:
         loops, holes = ("loops_beyond_s", "holes_beyond_s") if "holes_beyond_s" in m else ("loops_s", "holes_s")
         lost = lambda x: None if x.get(loops) is None or x.get(holes) is None else x[loops] + x[holes]
         most = lambda f: max((v for r in refs if (v := f(r)) is not None), default=None)
-        for metric, cause_ in ((loops, "loops-way"), (holes, "holes-way")):
+        # Without rest, as the simulator foretold, there is no way to rest: its loops and holes last as long as the run.
+        endless = analysis.rested(run, m) is False and no_rest_predicted(dataset, key)
+        for metric, cause_ in () if endless else ((loops, "loops-way"), (holes, "holes-way")):
             mine, base, base_lost = m.get(metric), most(lambda r: r.get(metric)), most(lost)
             # A packet lost on the way either loops or ends without a route: each counts only where both together exceed BGP's too.
             if mine is not None and base is not None and mine > base + resolution and not (

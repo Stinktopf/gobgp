@@ -461,3 +461,25 @@ def test_a_long_list_reads_short_on_a_page_and_whole_for_agents():
     assert row["span"] == "1 to 2" and row["lines"] == [{"message": "as0 1 of 2, as1 1 of 2, as2 1 of 2, as3 1 of 2, as4 1 of 2, and 4 more",
                                                          "all": held}]
     assert found[0]["message"].count(",") == 8
+
+
+def test_without_rest_as_foretold_the_way_to_rest_is_not_judged(monkeypatch):
+    from lab.results import RunKey
+
+    e = Experiment.model_validate({"name": "x", "topologies": ["noble-eu"], "scenarios": ["fill-60"],
+                                   "variants": [{"name": "bgp", "mode": "bgp"}, {"name": "bgp-pn", "mode": "bgp", "per_neighbor": True}]})
+    final = {"name": "final", "t": 210, "stable": False, "prefixes": 1, "held": {"r1": 1}, "loops": 0, "holes": 0}
+    bgp, ns = RunKey("t", "bgp", "s", 1), RunKey("t", "bgp-pn", "s", 1)
+    runs = {k: {"status": "completed", "events": [final]} for k in (bgp, ns)}
+    meta = {"predictions": {"t|s": {m: {"converged": 6, "settled": 6, "runs": 40, "findings": {}} for m in ("bgp", "bgp-pn")}}}
+    dataset = type("D", (), {"experiment": e, "meta": meta, "keys": lambda self: list(runs), "is_done": lambda self, k: k in runs,
+                             "run": lambda self, k: runs[k]})()
+    # NS-BGP oscillates as BGP does, its packets end without a route far longer: as long as the run, not a way to rest.
+    monkeypatch.setattr(analysis, "run_summary", lambda d: {
+        str(bgp): {"oscillates": 1, "rest_s": 180, "loops_s": 200.0, "holes_s": 7.0},
+        str(ns): {"oscillates": 1, "rest_s": 180, "loops_s": 67.0, "holes_s": 209.0}})
+    causes = lambda: {(x["variant"], x["cause"]) for x in rested(problems.broken(dataset))}  # noqa: E731
+    assert ("bgp-pn", "rest-end") in causes() and ("bgp-pn", "holes-way") not in causes()
+    # Where the simulator always came to rest, the run's way is judged.
+    meta["predictions"]["t|s"]["bgp-pn"].update(converged=40, settled=40)
+    assert ("bgp-pn", "holes-way") in causes()

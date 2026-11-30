@@ -161,6 +161,8 @@ Each failed check and broken property is judged against it:
 - **Not predictable:** the simulator cannot play the mode or scenario, e.g. prefixes of the Internet,
   or was never asked. Told, not judged. A run without problems there is done but not predictable, never a plain pass.
   A pure OBGP mode must still come to rest: a run of it without rest counts as not predicted. Its way to rest is not judged.
+- **Without rest:** a run without rest where the simulator showed none has no way to rest. Its loops and black holes
+  last as long as the run and are not judged against BGP. They stay in the metrics.
 
 A check is matched to the simulator's by its scenario step, not by its place in time: the checks of a parallel
 step end in any order. A check the scenario allows a mode to fail counts as predicted only where the simulator

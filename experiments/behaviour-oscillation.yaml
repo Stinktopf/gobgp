@@ -1,0 +1,14 @@
+name: behaviour-oscillation
+description: Whether routes oscillate or only explore paths slowly, with two minutes of rest.
+cluster: {cpus: 25, memory_mb: 206336}
+runs: 10
+variants:
+  - {name: bgp, mode: bgp}
+  - {name: bgp-pn, mode: bgp, per_neighbor: true}
+  - {name: obgp-paper, mode: obgp-paper}
+  - {name: obgp-rp-pn, mode: obgp-rp, per_neighbor: true}
+  - {name: obgp-rs-pn, mode: obgp-rs, per_neighbor: true}
+  - {name: obgp-ro-pn, mode: obgp-ro, per_neighbor: true}
+topologies: [bad-gadget, noble-eu, germany50]
+scenarios: [fill-30-rest-120]
+primary: {metric: hold_churn, baseline: bgp}

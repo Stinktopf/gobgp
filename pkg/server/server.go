@@ -114,6 +114,7 @@ func newSharedData() *sharedData {
 
 type BgpServer struct {
 	shared       *sharedData
+	received     receivedPrefixes
 	apiServer    *server
 	bgpConfig    oc.Bgp
 	acceptCh     chan net.Conn
@@ -134,6 +135,18 @@ type BgpServer struct {
 	logger       *slog.Logger
 	logLevelVar  *slog.LevelVar
 	timingHook   FSMTimingHook
+	refresh      operaRefresh                 // route refreshes of refresh pruning
+	operaUp      map[*peer]string             // neighbors whose tables per neighbor are fed, with their IDs, see operaViewPeers
+	operaOrder   []*peer                      // the neighbors of operaUp sorted by ID, nil after one came or went
+	operaViews   map[bgp.Family]operaViewList // operaViewPeers per family, cleared with operaOrder
+	exports      map[exportKey]*table.Path    // while an update is handled: a path as made for each export class, see exported
+	exported1    map[exportKey]*table.Path    // and for each local address of a class, see exported
+	classes      map[exportClass]int          // a number for each export class seen, see exported
+	unpreffed    map[*table.Path]*table.Path  // and of a path for eBGP neighbors the copy without LOCAL_PREF, see postFilterpath
+	withdrawals  map[*table.Path]*table.Path  // and of a path its withdrawal, see withdrawal
+	validate     func(*table.Path) *table.Validation
+	options      table.PolicyOptions // of the export policy, kept for each call of filterpath, which runs on the server's loop
+	operaBuf     operaBuffers        // the lists of the update being handled, see operaBefore
 	// manage lifecycle of the server
 	isServing     atomic.Bool
 	shutdownWG    *sync.WaitGroup
@@ -172,6 +185,7 @@ func NewBgpServer(opt ...ServerOption) *BgpServer {
 		timingHook:   opts.timingHook,
 		shutdownWG:   &sync.WaitGroup{},
 	}
+	s.validate = roaTable.Validate // a method value made once, not per path
 	s.bmpManager = newBmpClientManager(s)
 	s.mrtManager = newMrtManager(s)
 	if len(opts.grpcAddress) != 0 {
@@ -184,7 +198,15 @@ func NewBgpServer(opt ...ServerOption) *BgpServer {
 		}()
 	}
 
-	table.InitOperaFromEnv()
+	if o := table.InitOperaFromEnv(); o.Enabled {
+		logger.Info("OBGP path selection enabled", slog.String("Topic", "Table"), slog.String("Pruning", o.Pruning.String()),
+			slog.Bool("ReceivedSetOrder", o.ReceivedSetOrder), slog.Bool("PerNeighbor", o.PerNeighbor),
+			slog.Bool("EnhancedRefresh", !o.PlainRefresh))
+	} else if o.PerNeighbor {
+		logger.Info("NS-BGP: a BGP table per eBGP neighbor", slog.String("Topic", "Table"))
+	}
+	capable := s.operaRefreshCapable // which neighbors refresh pruning may ask, on the server's loop
+	table.OperaRefreshCapable.Store(&capable)
 
 	return s
 }
@@ -429,7 +451,31 @@ func sendfsmOutgoingMsg(peer *peer, paths []*table.Path) {
 }
 
 func isASLoop(peer *peer, path *table.Path) bool {
-	return slices.Contains(path.GetAsList(), peer.AS())
+	return path.HasAS(peer.AS())
+}
+
+// ibgpSends tells whether a path goes to an iBGP peer at all: a local one,
+// one from eBGP or from a route reflector client, and to a client any path
+// but one carrying its cluster ID (RFC 4456, 8).
+func ibgpSends(peer *peer, path *table.Path) bool {
+	if path.IsLocal() {
+		return true
+	}
+	if peer.isRouteReflectorClient() {
+		peer.fsm.lock.Lock()
+		rrClusterID := net.ParseIP(peer.fsm.pConf.RouteReflector.State.RouteReflectorClusterId.String())
+		peer.fsm.lock.Unlock()
+		for _, clusterID := range path.GetClusterList() {
+			if slices.Equal(clusterID.AsSlice(), rrClusterID.To4()) {
+				peer.fsm.logger.Debug("cluster list path attribute has local cluster id, ignore",
+					slog.String("ClusterID", clusterID.String()), slog.Any("Path", path))
+				return false
+			}
+		}
+		return true
+	}
+	info := path.GetSource()
+	return info.AS != peer.AS() || info.RouteReflectorClient
 }
 
 func filterpath(peer *peer, path, old *table.Path) *table.Path {
@@ -458,55 +504,16 @@ func filterpath(peer *peer, path, old *table.Path) *table.Path {
 	}
 
 	// iBGP handling
-	if peer.isIBGPPeer() {
-		ignore := false
-		if !path.IsLocal() {
-			ignore = true
-			info := path.GetSource()
-			// if the path comes from eBGP peer
-			if info.AS != peer.AS() {
-				ignore = false
-			}
-			if info.RouteReflectorClient {
-				ignore = false
-			}
-			if peer.isRouteReflectorClient() {
-				// RFC4456 8. Avoiding Routing Information Loops
-				// If the local CLUSTER_ID is found in the CLUSTER_LIST,
-				// the advertisement received SHOULD be ignored.
-				for _, clusterID := range path.GetClusterList() {
-					peer.fsm.lock.Lock()
-					rrClusterID := net.ParseIP(peer.fsm.pConf.RouteReflector.State.RouteReflectorClusterId.String())
-					peer.fsm.lock.Unlock()
-					if slices.Equal(clusterID.AsSlice(), rrClusterID.To4()) {
-						peer.fsm.logger.Debug("cluster list path attribute has local cluster id, ignore",
-							slog.String("ClusterID", clusterID.String()),
-							slog.Any("Path", path))
-						return nil
-					}
-				}
-				ignore = false
-			}
+	if peer.isIBGPPeer() && !ibgpSends(peer, path) {
+		// The new best does not go to this peer: what it was sent before
+		// is withdrawn, or the peer keeps it. Two route reflectors that
+		// reflected a client's route to each other kept the copies, each
+		// the other's, after the client withdrew it.
+		if !path.IsWithdraw && old != nil && (old.IsLocal() || old.GetSource().Address.String() != peer.ID()) && ibgpSends(peer, old) {
+			return old.Clone(true)
 		}
-
-		if ignore {
-			if !path.IsWithdraw && old != nil {
-				oldSource := old.GetSource()
-				if old.IsLocal() || oldSource.Address.String() != peer.ID() && oldSource.AS != peer.AS() {
-					// In this case, we suppose this peer has the same prefix
-					// received from another iBGP peer.
-					// So we withdraw the old best which was injected locally
-					// (from CLI or gRPC for example) in order to avoid the
-					// old best left on peers.
-					// Also, we withdraw the eBGP route which is the old best.
-					// When we got the new best from iBGP, we don't advertise
-					// the new best and need to withdraw the old best.
-					return old.Clone(true)
-				}
-			}
-			peer.fsm.logger.Debug("From same AS, ignore", slog.Any("Path", path))
-			return nil
-		}
+		peer.fsm.logger.Debug("From same AS, ignore", slog.Any("Path", path))
+		return nil
 	}
 
 	if path = peer.filterPathFromSourcePeer(path, old); path == nil {
@@ -541,7 +548,7 @@ func filterpath(peer *peer, path, old *table.Path) *table.Path {
 	return path
 }
 
-func (s *BgpServer) prePolicyFilterpath(peer *peer, path, old *table.Path) (*table.Path, *table.PolicyOptions, bool) {
+func (s *BgpServer) prePolicyFilterpath(peer *peer, path, old *table.Path) (*table.Path, table.PolicyOptions, bool) {
 	// Special handling for RTM NLRI.
 	if path != nil && path.GetFamily() == bgp.RF_RTC_UC && !path.IsWithdraw {
 		// If the given "path" is locally generated and the same with "old", we
@@ -549,7 +556,7 @@ func (s *BgpServer) prePolicyFilterpath(peer *peer, path, old *table.Path) (*tab
 		// infinite UPDATE loop between Route Reflector and its clients.
 		if path.IsLocal() && path.Equal(old) {
 			s.logger.Debug("given rtm nlri is already sent, skipping to advertise", slog.Any("Path", path))
-			return nil, nil, true
+			return nil, table.PolicyOptions{}, true
 		}
 
 		if old != nil && old.IsLocal() {
@@ -591,13 +598,13 @@ func (s *BgpServer) prePolicyFilterpath(peer *peer, path, old *table.Path) (*tab
 	peer.fsm.lock.Unlock()
 	if path != nil && peerVrf != "" {
 		if f := path.GetFamily(); f != bgp.RF_IPv4_VPN && f != bgp.RF_IPv6_VPN && f != bgp.RF_FS_IPv4_VPN && f != bgp.RF_FS_IPv6_VPN {
-			return nil, nil, true
+			return nil, table.PolicyOptions{}, true
 		}
 		vrf := peer.localRib.Vrfs[peerVrf]
 		if table.CanImportToVrf(vrf, path) {
 			path = path.ToLocal()
 		} else {
-			return nil, nil, true
+			return nil, table.PolicyOptions{}, true
 		}
 	}
 
@@ -609,10 +616,10 @@ func (s *BgpServer) prePolicyFilterpath(peer *peer, path, old *table.Path) (*tab
 	peer.fsm.lock.Unlock()
 
 	if path = filterpath(peer, path, old); path == nil {
-		return nil, nil, true
+		return nil, table.PolicyOptions{}, true
 	}
 
-	options := &table.PolicyOptions{
+	options := table.PolicyOptions{
 		Info: peer.peerInfo,
 	}
 	peer.fsm.lock.Lock()
@@ -629,10 +636,82 @@ func (s *BgpServer) prePolicyFilterpath(peer *peer, path, old *table.Path) (*tab
 	} else {
 		options.OldNextHop = path.GetNexthop()
 	}
-	path = table.UpdatePathAttrs(peer.fsm.logger, peer.fsm.gConf, peer.fsm.pConf, peer.peerInfo, path)
+	path = s.exported(peer, path)
 	peer.fsm.lock.Unlock()
 
 	return path, options, false
+}
+
+// exportClass is what UpdatePathAttrs reads of a neighbor but its local
+// address: neighbors of one class get the same path but for the next hop.
+type exportClass struct {
+	peerType      oc.PeerType
+	localAs       uint32
+	removePrivate oc.RemovePrivateAsOption
+	confederation bool
+	rrClient      bool
+	clusterID     netip.Addr
+	ipv6          bool
+}
+
+type exportKey struct {
+	path  *table.Path
+	class int        // the number of an exportClass in classes
+	local netip.Addr // in exported1 only
+}
+
+// exported is UpdatePathAttrs of a path for a neighbor, made once per export
+// class while an update is handled, and once per local address of the class
+// with it as next hop. Neighbors of a class with the same local address share
+// the path: nobody changes it, those that would copy it first. A route server
+// client gets the path as it is. The caller holds peer.fsm.lock.
+func (s *BgpServer) exported(peer *peer, path *table.Path) *table.Path {
+	c := peer.fsm.pConf
+	if s.exports == nil || c.RouteServer.Config.RouteServerClient {
+		return table.UpdatePathAttrs(peer.fsm.logger, peer.fsm.gConf, c, peer.peerInfo, path)
+	}
+	local := peer.peerInfo.LocalAddress
+	class := exportClass{c.State.PeerType, c.Config.LocalAs, c.State.RemovePrivateAs, c.IsConfederationMember(peer.fsm.gConf),
+		c.RouteReflector.Config.RouteReflectorClient, c.RouteReflector.State.RouteReflectorClusterId, local.Is6()}
+	if class != peer.class || peer.classID == 0 {
+		// a number per class, so that the keys below hash no strings
+		id, ok := s.classes[class]
+		if !ok {
+			if s.classes == nil {
+				s.classes = map[exportClass]int{}
+			}
+			id = len(s.classes) + 1
+			s.classes[class] = id
+		}
+		peer.class, peer.classID = class, id
+	}
+	key := exportKey{path: path, class: peer.classID}
+	mine := key
+	mine.local = local
+	if p, ok := s.exported1[mine]; ok {
+		return p
+	}
+	template, ok := s.exports[key]
+	if !ok {
+		template = table.UpdatePathAttrs(peer.fsm.logger, peer.fsm.gConf, c, peer.peerInfo, path)
+		s.exports[key] = template
+	}
+	p := table.ExportFor(template, c, path, local)
+	s.exported1[mine] = p
+	return p
+}
+
+// withdrawal is the withdrawal of a path, one for all neighbors while an
+// update is handled, so that exported makes it once per class.
+func (s *BgpServer) withdrawal(p *table.Path) *table.Path {
+	if w, ok := s.withdrawals[p]; ok {
+		return w
+	}
+	w := p.Clone(true)
+	if s.withdrawals != nil {
+		s.withdrawals[p] = w
+	}
+	return w
 }
 
 func (s *BgpServer) postFilterpath(peer *peer, path *table.Path) *table.Path {
@@ -652,9 +731,17 @@ func (s *BgpServer) postFilterpath(peer *peer, path *table.Path) *table.Path {
 
 	// remove local-pref attribute
 	// we should do this after applying export policy since policy may
-	// set local-preference
-	if path != nil && !peer.isIBGPPeer() && !peer.isRouteServerClient() {
-		path.RemoveLocalPref()
+	// set local-preference. On a copy: neighbors share the path, see exported.
+	if path != nil && !peer.isIBGPPeer() && !peer.isRouteServerClient() && path.HasLocalPref() {
+		if q, ok := s.unpreffed[path]; ok {
+			return q
+		}
+		q := path.Clone(path.IsWithdraw)
+		q.RemoveLocalPref()
+		if s.unpreffed != nil {
+			s.unpreffed[path] = q
+		}
+		path = q
 	}
 
 	return path
@@ -665,13 +752,18 @@ func (s *BgpServer) filterpath(peer *peer, path, old *table.Path) *table.Path {
 	if stop {
 		return nil
 	}
-	options.Validate = s.roaTable.Validate
-	path = peer.policy.ApplyPolicy(peer.TableID(), table.POLICY_DIRECTION_EXPORT, path, options)
+	// The options in place, not one on the heap for each neighbor and path.
+	o := &s.options
+	*o = options
+	o.Validate = s.validate
+	o.Statements = &peer.exportStatements
+	defer func() { *o = table.PolicyOptions{} }()
+	path = peer.policy.ApplyPolicy(peer.TableID(), table.POLICY_DIRECTION_EXPORT, path, o)
 	// When 'path' is filtered (path == nil), check 'old' has been sent to this peer.
 	// If it has, send withdrawal to the peer.
 	if path == nil && old != nil {
-		o := peer.policy.ApplyPolicy(peer.TableID(), table.POLICY_DIRECTION_EXPORT, old, options)
-		if o != nil {
+		p := peer.policy.ApplyPolicy(peer.TableID(), table.POLICY_DIRECTION_EXPORT, old, o)
+		if p != nil {
 			path = old.Clone(true)
 		}
 	}
@@ -925,10 +1017,21 @@ func (s *BgpServer) getPossibleBest(peer *peer, family bgp.Family) []*table.Path
 	if peer.isAddPathSendEnabled(family) {
 		return peer.localRib.GetPathList(peer.TableID(), peer.AS(), []bgp.Family{family})
 	}
-	return peer.localRib.GetBestPathList(peer.TableID(), peer.AS(), []bgp.Family{family})
+	return peer.localRib.GetExportPathList(peer.TableID(), peer.AS(), []bgp.Family{family})
 }
 
 func (s *BgpServer) getBestFromLocal(peer *peer, rfList []bgp.Family, addEOR bool) ([]*table.Path, []*table.Path) {
+	return s.getFromLocal(peer, rfList, addEOR, true)
+}
+
+// getAdvertised is getBestFromLocal for listing: what the peer gets now,
+// without bringing its OBGP tables up to date, which only a sync that also
+// sends may do.
+func (s *BgpServer) getAdvertised(peer *peer, rfList []bgp.Family, addEOR bool) ([]*table.Path, []*table.Path) {
+	return s.getFromLocal(peer, rfList, addEOR, false)
+}
+
+func (s *BgpServer) getFromLocal(peer *peer, rfList []bgp.Family, addEOR, sync bool) ([]*table.Path, []*table.Path) {
 	pathList := []*table.Path{}
 	filtered := []*table.Path{}
 
@@ -951,6 +1054,17 @@ func (s *BgpServer) getBestFromLocal(peer *peer, rfList []bgp.Family, addEOR boo
 	}
 
 	for _, family := range peer.toGlobalFamilies(rfList) {
+		if operaHasView(peer, family) && !sync {
+			pathList = append(pathList, s.operaExports(peer, family)...)
+			continue
+		}
+		if operaHasView(peer, family) {
+			paths, gone := s.operaSync(peer, family)
+			// what the neighbor got and may no longer get goes out as a
+			// withdrawal with every caller, also with a route refresh answer
+			pathList = append(append(pathList, paths...), rejectedWithdrawals(gone)...)
+			continue
+		}
 		for _, path := range s.getPossibleBest(peer, family) {
 			if p := s.filterpath(peer, path, nil); p != nil {
 				pathList = append(pathList, p)
@@ -1002,8 +1116,8 @@ func (s *BgpServer) sendSecondaryRoutes(peer *peer, newPath *table.Path, dsts []
 		if stop {
 			return nil
 		}
-		options.Validate = s.roaTable.Validate
-		path = peer.policy.ApplyPolicy(peer.TableID(), table.POLICY_DIRECTION_EXPORT, path, options)
+		options.Validate = s.validate
+		path = peer.policy.ApplyPolicy(peer.TableID(), table.POLICY_DIRECTION_EXPORT, path, &options)
 		if path != nil {
 			return s.postFilterpath(peer, path)
 		}
@@ -1074,11 +1188,35 @@ func (s *BgpServer) handleRouteRefresh(peer *peer, e *fsmMsg) []*table.Path {
 		return nil
 	}
 	rfList := []bgp.Family{rf}
+	enhanced := s.operaEnhancedRefresh(peer)
+	switch rr.Demarcation {
+	case bgp.BGP_ROUTE_REFRESH_REQUEST:
+	case bgp.BGP_ROUTE_REFRESH_BEGIN:
+		if enhanced {
+			s.operaAnswerBegins(peer, rf)
+		}
+		return nil
+	case bgp.BGP_ROUTE_REFRESH_END:
+		if enhanced {
+			s.operaAnswerEnds(peer, rf)
+		}
+		return nil
+	default:
+		return nil // RFC 7313: other subtypes are ignored
+	}
 	accepted, _ := s.getBestFromLocal(peer, rfList, true)
+	if enhanced { // framed, also when empty: the peer then drops every route it holds from here
+		peer.fsm.outgoingCh.In() <- &fsmOutgoingMsg{Paths: accepted, Answer: rfList}
+		return nil
+	}
 	return accepted
 }
 
 func (s *BgpServer) propagateUpdate(peer *peer, pathList []*table.Path) {
+	// What a path is made for one neighbor serves the others of its export class, until the update is handled.
+	s.exports, s.exported1 = map[exportKey]*table.Path{}, map[exportKey]*table.Path{}
+	s.unpreffed, s.withdrawals = map[*table.Path]*table.Path{}, map[*table.Path]*table.Path{}
+	defer func() { s.exports, s.exported1, s.unpreffed, s.withdrawals = nil, nil, nil, nil }()
 	rs := peer != nil && peer.isRouteServerClient()
 	vrf := false
 	if peer != nil {
@@ -1117,6 +1255,7 @@ func (s *BgpServer) propagateUpdate(peer *peer, pathList []*table.Path) {
 			path = p
 		} else {
 			path = path.Clone(true)
+			path.SetPolicyRejected()
 		}
 
 		if !rs {
@@ -1165,7 +1304,7 @@ func (s *BgpServer) propagateUpdate(peer *peer, pathList []*table.Path) {
 						}
 					}
 					if !found {
-						candidates = s.globalRib.GetBestPathList(peer.TableID(), 0, fs)
+						candidates = s.globalRib.GetExportPathList(peer.TableID(), 0, fs)
 					}
 				}
 				paths := make([]*table.Path, 0, len(candidates))
@@ -1193,9 +1332,23 @@ func (s *BgpServer) propagateUpdate(peer *peer, pathList []*table.Path) {
 			}
 		}
 
-		if dsts := rib.Update(path); len(dsts) > 0 {
-			s.propagateUpdateToNeighbors(rib, peer, path, dsts, true)
+		// a path received again unchanged, as a route refresh resends most,
+		// changes nothing in OBGP's tables: no decision, no tables per neighbor
+		if d := rib.GetDestination(path); d != nil && d.OperaRedundant(path) {
+			continue
 		}
+		ou := s.operaBefore(rib, path)
+		if dsts := rib.Update(path); len(dsts) > 0 {
+			if ou != nil {
+				s.operaFeed(rib, path, ou)
+				if d := rib.GetDestination(path); d != nil {
+					dsts[0].Waiting = d.OperaWaiting()
+				}
+			}
+			s.propagateUpdateToNeighbors(rib, peer, path, dsts, true, ou)
+			s.operaAskRefresh(path.GetFamily(), dsts) // behind the withdrawals just queued
+		}
+		s.operaDone(ou)
 	}
 }
 
@@ -1215,7 +1368,24 @@ func dstsToPaths(id string, as uint32, dsts []*table.Update) ([]*table.Path, []*
 	return bestList, oldList, mpathList
 }
 
-func (s *BgpServer) propagateUpdateToNeighbors(rib *table.TableManager, source *peer, newPath *table.Path, dsts []*table.Update, needOld bool) {
+// dstsToExportPaths is dstsToPaths for the paths advertised to peers. With
+// OBGP enabled, these differ from the best paths used for the local choice.
+func dstsToExportPaths(id string, as uint32, dsts []*table.Update) ([]*table.Path, []*table.Path) {
+	if !table.IsOperaEnabled() {
+		bestList, oldList, _ := dstsToPaths(id, as, dsts)
+		return bestList, oldList
+	}
+	bestList := make([]*table.Path, 0, len(dsts))
+	oldList := make([]*table.Path, 0, len(dsts))
+	for _, dst := range dsts {
+		best, old := dst.GetExportChanges(id, as)
+		bestList = append(bestList, best)
+		oldList = append(oldList, old)
+	}
+	return bestList, oldList
+}
+
+func (s *BgpServer) propagateUpdateToNeighbors(rib *table.TableManager, source *peer, newPath *table.Path, dsts []*table.Update, needOld bool, ou *operaUpdate) {
 	if table.SelectionOptions.DisableBestPathSelection {
 		return
 	}
@@ -1223,7 +1393,20 @@ func (s *BgpServer) propagateUpdateToNeighbors(rib *table.TableManager, source *
 	var mpathList [][]*table.Path
 	if source == nil || !source.isRouteServerClient() {
 		gBestList, gOldList, mpathList = dstsToPaths(table.GLOBAL_RIB_NAME, 0, dsts)
-		s.notifyBestWatcher(gBestList, mpathList)
+		watched := gBestList
+		if ou != nil { // the watchers get the forwarding path within the bound instead, the neighbors still the best
+			watched = []*table.Path{nil}
+			if ou.fwdNew != ou.fwdOld {
+				watched[0] = ou.fwdNew
+				if ou.fwdNew == nil && ou.fwdOld != nil {
+					watched[0] = ou.fwdOld.Clone(true)
+				}
+			}
+		}
+		s.notifyBestWatcher(watched, mpathList)
+		if table.IsOperaEnabled() {
+			gBestList, gOldList = dstsToExportPaths(table.GLOBAL_RIB_NAME, 0, dsts)
+		}
 	}
 	family := newPath.GetFamily()
 	for _, targetPeer := range s.neighborMap {
@@ -1248,6 +1431,12 @@ func (s *BgpServer) propagateUpdateToNeighbors(rib *table.TableManager, source *
 			}
 			return family
 		}()
+		if i, ok := ou.slot(targetPeer); ok {
+			if change := ou.changes[i]; change[0] != change[1] {
+				s.operaSend(targetPeer, change, ou.ready[i])
+			}
+			continue
+		}
 		if targetPeer.isAddPathSendEnabled(f) {
 			// in case of multiple paths to the same destination, we need to
 			// filter the paths before counting the number of paths to be sent.
@@ -1339,7 +1528,7 @@ func (s *BgpServer) propagateUpdateToNeighbors(rib *table.TableManager, source *
 					}
 					continue
 				}
-				bestList, oldList, _ = dstsToPaths(targetPeer.TableID(), targetPeer.AS(), dsts)
+				bestList, oldList = dstsToExportPaths(targetPeer.TableID(), targetPeer.AS(), dsts)
 			} else {
 				bestList = gBestList
 				oldList = gOldList
@@ -1357,6 +1546,7 @@ func (s *BgpServer) propagateUpdateToNeighbors(rib *table.TableManager, source *
 func (s *BgpServer) stopNeighbor(peer *peer, oldState bgp.FSMState, e *fsmMsg) {
 	peer.stopPeerRestarting()
 	delete(s.neighborMap, netip.MustParseAddr(peer.ID()))
+	s.operaSessionGone(peer) // a neighbor added again later starts down
 	peer.stopFSM()
 	s.broadcastPeerState(peer, bgp.BGP_FSM_IDLE, oldState, e)
 }
@@ -1410,6 +1600,8 @@ func (s *BgpServer) handleFSMMessage(peer *peer, e *fsmMsg) {
 
 			peer.prefixLimitWarned = make(map[bgp.Family]bool)
 			s.propagateUpdate(peer, peer.DropAll(dropFamilies))
+			s.operaDropViews(peer)
+			s.operaRefreshDown(peer)
 
 			peer.fsm.lock.Lock()
 			if peer.fsm.pConf.Config.PeerAs == 0 {
@@ -1508,6 +1700,7 @@ func (s *BgpServer) handleFSMMessage(peer *peer, e *fsmMsg) {
 		drainChannel(peer.fsm.outgoingCh.Out())
 
 		if nextState == bgp.BGP_FSM_ESTABLISHED {
+			s.operaSessionUp(peer)
 			peer.fsm.lock.Lock()
 
 			peer.peerInfo = table.NewPeerInfo(peer.fsm.gConf, peer.fsm.pConf,
@@ -1641,11 +1834,13 @@ func (s *BgpServer) handleFSMMessage(peer *peer, e *fsmMsg) {
 				sendfsmOutgoingMsg(peer, paths)
 			}
 		case bgp.BGP_MSG_UPDATE:
+			s.received.count(m.Body.(*bgp.BGPUpdate))
 			pathList, eor, isLimit := peer.handleUpdate(e)
 			if isLimit {
 				_ = s.setAdminState(peer.ID(), "", adminStatePfxCt)
 				return
 			}
+			s.operaAnswerRepeats(peer, pathList)
 			if m.Header.Type == bgp.BGP_MSG_UPDATE {
 				s.notifyPrePolicyUpdateWatcher(peer, pathList, m, e.timestamp, e.payload)
 			}
@@ -2343,6 +2538,7 @@ func (s *BgpServer) StartBgp(ctx context.Context, r *api.StartBgpRequest) error 
 		rfs, _ := oc.AfiSafis(c.AfiSafis).ToRfList()
 		s.globalRib = table.NewTableManager(s.logger, rfs)
 		s.rsRib = table.NewTableManager(s.logger, rfs)
+		s.rsRib.SetRouteServer()
 
 		if err := s.policy.Initialize(); err != nil {
 			return err
@@ -2535,7 +2731,10 @@ func (s *BgpServer) softResetOut(addr string, family bgp.Family, deferral bool) 
 			}
 		}
 
-		pathList, _ := s.getBestFromLocal(peer, families, true)
+		pathList, filtered := s.getBestFromLocal(peer, families, true)
+		if !deferral {
+			pathList = append(pathList, rejectedWithdrawals(filtered)...)
+		}
 		if len(pathList) > 0 {
 			if deferral {
 				pathList = func() []*table.Path {
@@ -2700,14 +2899,16 @@ func (s *BgpServer) getAdjRib(addr string, family bgp.Family, in bool, enableFil
 					if stop {
 						continue
 					}
-					options.Validate = s.roaTable.Validate
-					if p = peer.policy.ApplyPolicy(peer.TableID(), table.POLICY_DIRECTION_EXPORT, p, options); p == nil {
+					options.Validate = s.validate
+					if p = peer.policy.ApplyPolicy(peer.TableID(), table.POLICY_DIRECTION_EXPORT, p, &options); p == nil {
 						filtered[pathLocalKey] = table.PolicyFiltered
 					}
 					pathList = append(pathList, path)
 				}
+			} else if dsts, ok := s.operaExactDestinations(family, prefixes); ok && operaHasView(peer, family) {
+				pathList = s.operaExportsOf(peer, dsts)
 			} else {
-				pathList, _ = s.getBestFromLocal(peer, peer.configuredRFlist(), true)
+				pathList, _ = s.getAdvertised(peer, peer.configuredRFlist(), true)
 			}
 			toUpdate = make([]*table.Path, 0, len(pathList))
 			for _, path := range pathList {
@@ -2760,6 +2961,12 @@ func (s *BgpServer) ListPath(r apiutil.ListPathRequest, fn func(prefix bgp.NLRI,
 		for _, dst := range tbl.GetDestinations() {
 			prefix := dst.GetNlri()
 			knownPathList := dst.GetAllKnownPathList()
+			// With tables per neighbor the router forwards on a path of its own choice, which
+			// may be admitted in a neighbor's table only.
+			fwd := dst.OperaForwarding()
+			if fwd != nil && r.TableType == api.TableType_TABLE_TYPE_GLOBAL && !slices.Contains(knownPathList, fwd) {
+				knownPathList = append([]*table.Path{fwd}, knownPathList...)
+			}
 			paths := make([]*apiutil.Path, len(knownPathList))
 
 			for i, path := range knownPathList {
@@ -2767,7 +2974,9 @@ func (s *BgpServer) ListPath(r apiutil.ListPathRequest, fn func(prefix bgp.NLRI,
 				if validation := getValidation(v, path); validation != nil {
 					p.Validation = newValidationFromTableStruct(validation)
 				}
-				if !table.SelectionOptions.DisableBestPathSelection {
+				if fwd != nil && r.TableType == api.TableType_TABLE_TYPE_GLOBAL {
+					p.Best = path == fwd
+				} else if !table.SelectionOptions.DisableBestPathSelection {
 					if i == 0 {
 						switch r.TableType {
 						case api.TableType_TABLE_TYPE_LOCAL, api.TableType_TABLE_TYPE_GLOBAL:
@@ -2846,7 +3055,7 @@ func (s *BgpServer) getAdjRibInfo(addr string, family bgp.Family, in bool) (info
 			adjRib = peer.adjRibIn
 		} else {
 			adjRib = table.NewAdjRib(s.logger, peer.configuredRFlist())
-			accepted, _ := s.getBestFromLocal(peer, peer.configuredRFlist(), false)
+			accepted, _ := s.getAdvertised(peer, peer.configuredRFlist(), false)
 			adjRib.UpdateAdjRibOut(accepted)
 		}
 		info, err = adjRib.TableInfo(family)
@@ -3050,7 +3259,7 @@ func (s *BgpServer) ListPeer(ctx context.Context, r *api.ListPeerRequest, fn fun
 							received = uint64(peer.adjRibIn.Count(flist))
 							accepted = uint64(peer.adjRibIn.Accepted(flist))
 							if getAdvertised {
-								pathList, _ := s.getBestFromLocal(peer, flist, false)
+								pathList, _ := s.getAdvertised(peer, flist, false)
 								advertised = uint64(len(pathList))
 							}
 						}
@@ -3117,6 +3326,7 @@ func (s *BgpServer) addNeighbor(c *oc.Neighbor) error {
 	if err := oc.SetDefaultNeighborConfigValues(c, pgConf, &s.bgpConfig.Global); err != nil {
 		return err
 	}
+	s.operaOnePath(c)
 
 	if vrf := c.Config.Vrf; vrf != "" {
 		if c.RouteServer.Config.RouteServerClient {
@@ -3390,6 +3600,24 @@ func (s *BgpServer) UpdatePeerGroup(ctx context.Context, r *api.UpdatePeerGroupR
 	return &api.UpdatePeerGroupResponse{NeedsSoftResetIn: doSoftreset}, err
 }
 
+// operaOnePath turns off sending Add-Path in the families OBGP selects: it
+// would send a neighbor every admitted path instead of the one export path.
+// A transparent route server keeps it towards its clients.
+func (s *BgpServer) operaOnePath(c *oc.Neighbor) {
+	for i, af := range c.AfiSafis {
+		if c.RouteServer.Config.RouteServerClient && table.RouteServerTransparent(af.State.Family) {
+			continue // a transparent route server passes every path on
+		}
+		if af.AddPaths.State.SendMax > 0 && table.IsOperaFamily(af.State.Family) {
+			s.logger.Warn("OBGP sends one path, Add-Path send is off",
+				slog.String("Topic", "Peer"),
+				slog.String("Key", c.State.NeighborAddress.String()),
+				slog.String("Family", af.State.Family.String()))
+			c.AfiSafis[i].AddPaths.Config.SendMax, c.AfiSafis[i].AddPaths.State.SendMax = 0, 0
+		}
+	}
+}
+
 func (s *BgpServer) updateNeighbor(c *oc.Neighbor) (needsSoftResetIn bool, err error) {
 	var pgConf *oc.PeerGroup
 	if c.Config.PeerGroup != "" {
@@ -3402,6 +3630,7 @@ func (s *BgpServer) updateNeighbor(c *oc.Neighbor) (needsSoftResetIn bool, err e
 	if err := oc.SetDefaultNeighborConfigValues(c, pgConf, &s.bgpConfig.Global); err != nil {
 		return needsSoftResetIn, err
 	}
+	s.operaOnePath(c)
 
 	addr, err := c.ExtractNeighborAddress()
 	if err != nil {

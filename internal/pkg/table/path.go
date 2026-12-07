@@ -26,6 +26,7 @@ import (
 	"net/netip"
 	"slices"
 	"sort"
+	"sync/atomic"
 	"time"
 
 	"github.com/osrg/gobgp/v4/pkg/config/oc"
@@ -136,18 +137,31 @@ type Path struct {
 	parent    *Path
 	pathAttrs []bgp.PathAttributeInterface
 	dels      []bgp.BGPAttrType
-	attrsHash uint64
+	attrsHash uint64 // 0 until computed, read and written atomically: neighbors' send loops may ask for it of one shared path at once
 	localID   uint32
 	remoteID  uint32
 	family    bgp.Family
 	rejected  bool
+	// a withdrawal made by the router's own import policy, not by the peer
+	policyRejected bool
 	// doesn't exist in the adj
-	dropped bool
+	dropped dropState
 
 	// For BGP Nexthop Tracking, this field shows if nexthop is invalidated by IGP.
 	IsNexthopInvalid bool
 	IsWithdraw       bool
 }
+
+// dropState records why a path no longer exists in the adj-RIB-in.
+type dropState uint8
+
+const (
+	notDropped dropState = iota
+	// withdrawn by the peer
+	droppedByWithdraw
+	// removed because the session to the peer is gone
+	droppedBySession
+)
 
 type FilteredType uint8
 
@@ -212,15 +226,55 @@ func (path *Path) IsEOR() bool {
 	return false
 }
 
-func cloneAsPath(asAttr *bgp.PathAttributeAsPath) *bgp.PathAttributeAsPath {
-	newASparams := make([]bgp.AsPathParamInterface, len(asAttr.Value))
-	for i, param := range asAttr.Value {
-		asList := param.GetAS()
-		as := make([]uint32, len(asList))
-		copy(as, asList)
-		newASparams[i] = bgp.NewAs4PathParam(param.GetType(), as)
+// dropForExport deletes what does not leave the router: an unknown attribute
+// that is not transitive, and towards an eBGP peer CLUSTER_LIST and
+// ORIGINATOR_ID, which stay inside the AS, also towards another route
+// reflector: RFC 4456, 8, it detects loops between reflectors by them. It
+// walks the attributes in effect, each the newest of its type, in place: a
+// list of them, as GetPathAttrs makes, would be made for every path and every
+// neighbor only to find the few to delete.
+func (path *Path) dropForExport(internal bool) {
+	for p := path; p != nil; p = p.parent {
+		for _, a := range p.pathAttrs {
+			t := a.GetType()
+			if path.getPathAttr(t) != a {
+				continue // deleted, or a newer one of its type is in effect
+			}
+			if _, known := bgp.PathAttrFlags[t]; !known {
+				if a.GetFlags()&bgp.BGP_ATTR_FLAG_TRANSITIVE == 0 {
+					path.delPathAttr(t)
+				}
+			} else if !internal && (t == bgp.BGP_ATTR_TYPE_CLUSTER_LIST || t == bgp.BGP_ATTR_TYPE_ORIGINATOR_ID) {
+				path.delPathAttr(t)
+			}
+		}
 	}
-	return bgp.NewPathAttributeAsPath(newASparams)
+}
+
+// ExportFor is what UpdatePathAttrs makes of a path for a neighbor, from what
+// it made for another neighbor of the same ExportClass: a copy of template
+// with this neighbor's local address as next hop where UpdatePathAttrs sets
+// it. Neighbors with the same local address may share the copy: who would
+// change it copies it first.
+func ExportFor(template *Path, peer *oc.Neighbor, original *Path, local netip.Addr) *Path {
+	path := template.Clone(template.IsWithdraw)
+	if setsLocalNexthop(peer, original) {
+		path.SetNexthop(local)
+	}
+	return path
+}
+
+// setsLocalNexthop tells whether UpdatePathAttrs makes the router's local
+// address of the session the next hop of a path to this neighbor.
+func setsLocalNexthop(peer *oc.Neighbor, path *Path) bool {
+	unspecified := path.GetNexthop().IsUnspecified()
+	switch peer.State.PeerType {
+	case oc.PEER_TYPE_EXTERNAL:
+		return !path.IsLocal() || unspecified
+	case oc.PEER_TYPE_INTERNAL:
+		return path.IsLocal() && unspecified || peer.RouteReflector.Config.RouteReflectorClient && path.GetFamily() == bgp.RF_RTC_UC
+	}
+	return false
 }
 
 func UpdatePathAttrs(logger *slog.Logger, global *oc.Global, peer *oc.Neighbor, info *PeerInfo, original *Path) *Path {
@@ -228,22 +282,7 @@ func UpdatePathAttrs(logger *slog.Logger, global *oc.Global, peer *oc.Neighbor, 
 		return original
 	}
 	path := original.Clone(original.IsWithdraw)
-
-	for _, a := range path.GetPathAttrs() {
-		if _, y := bgp.PathAttrFlags[a.GetType()]; !y {
-			if a.GetFlags()&bgp.BGP_ATTR_FLAG_TRANSITIVE == 0 {
-				path.delPathAttr(a.GetType())
-			}
-		} else {
-			switch a.GetType() {
-			case bgp.BGP_ATTR_TYPE_CLUSTER_LIST, bgp.BGP_ATTR_TYPE_ORIGINATOR_ID:
-				if peer.State.PeerType != oc.PEER_TYPE_INTERNAL || !peer.RouteReflector.Config.RouteReflectorClient {
-					// send these attributes to only rr clients
-					path.delPathAttr(a.GetType())
-				}
-			}
-		}
-	}
+	path.dropForExport(peer.State.PeerType == oc.PEER_TYPE_INTERNAL)
 
 	localAddress := info.LocalAddress
 	nexthop := path.GetNexthop()
@@ -293,8 +332,14 @@ func UpdatePathAttrs(logger *slog.Logger, global *oc.Global, peer *oc.Neighbor, 
 
 		// RFC4456: BGP Route Reflection
 		// 8. Avoiding Routing Information Loops
+		// A client's route sent on to a non-client, e.g. another route
+		// reflector, is reflected as well: without ORIGINATOR_ID and
+		// CLUSTER_LIST the other reflector sends it back to the client
+		// as someone else's route, which keeps it after it withdrew it.
 		info := path.GetSource()
-		if peer.RouteReflector.Config.RouteReflectorClient {
+		toClient := peer.RouteReflector.Config.RouteReflectorClient
+		fromClient := !path.IsLocal() && info != nil && info.RouteReflectorClient
+		if toClient || fromClient {
 			// This attribute will carry the BGP Identifier of the originator of the route in the local AS.
 			// A BGP speaker SHOULD NOT create an ORIGINATOR_ID attribute if one already exists.
 			//
@@ -303,7 +348,7 @@ func UpdatePathAttrs(logger *slog.Logger, global *oc.Global, peer *oc.Neighbor, 
 			// the Originator attribute shall be set to the router-id of the
 			// advertiser, and the Next-hop attribute shall be set of the local
 			// address for that session.
-			if path.GetFamily() == bgp.RF_RTC_UC {
+			if toClient && path.GetFamily() == bgp.RF_RTC_UC {
 				path.SetNexthop(localAddress)
 				attr, _ := bgp.NewPathAttributeOriginatorId(info.LocalID)
 				path.setPathAttr(attr)
@@ -320,6 +365,9 @@ func UpdatePathAttrs(logger *slog.Logger, global *oc.Global, peer *oc.Neighbor, 
 			// If the CLUSTER_LIST is empty, it MUST create a new one.
 			// TODO: needs to validated earlier.
 			clusterID := peer.RouteReflector.State.RouteReflectorClusterId
+			if !toClient { // towards a non-client: the cluster of the client it came from
+				clusterID = info.RouteReflectorClusterID
+			}
 			if p := path.getPathAttr(bgp.BGP_ATTR_TYPE_CLUSTER_LIST); p == nil {
 				pa, _ := bgp.NewPathAttributeClusterList([]netip.Addr{clusterID})
 				path.setPathAttr(pa)
@@ -362,7 +410,7 @@ func (path *Path) Clone(isWithdraw bool) *Path {
 		family:           path.family,
 		IsWithdraw:       isWithdraw,
 		IsNexthopInvalid: path.IsNexthopInvalid,
-		attrsHash:        path.attrsHash,
+		attrsHash:        atomic.LoadUint64(&path.attrsHash),
 		localID:          path.localID,
 		remoteID:         path.remoteID,
 	}
@@ -417,19 +465,43 @@ func (path *Path) SetRejected(y bool) {
 }
 
 func (path *Path) IsDropped() bool {
-	return path.dropped
+	return path.dropped != notDropped
 }
 
 func (path *Path) SetDropped(y bool) {
-	path.dropped = y
+	if !y {
+		path.dropped = notDropped
+	} else if path.dropped == notDropped {
+		path.dropped = droppedByWithdraw
+	}
+}
+
+// IsSessionDropped reports whether the path was removed because the session
+// to the peer is gone rather than withdrawn by the peer.
+func (path *Path) IsSessionDropped() bool {
+	return path.dropped == droppedBySession
+}
+
+func (path *Path) SetSessionDropped() {
+	path.dropped = droppedBySession
+}
+
+// IsPolicyRejected reports whether the withdrawal was made by the router's own
+// import policy rejecting the path, rather than by the peer.
+func (path *Path) IsPolicyRejected() bool {
+	return path.policyRejected
+}
+
+func (path *Path) SetPolicyRejected() {
+	path.policyRejected = true
 }
 
 func (path *Path) HasNoLLGR() bool {
-	return slices.Contains(path.GetCommunities(), uint32(bgp.COMMUNITY_NO_LLGR))
+	return slices.Contains(path.communities(), uint32(bgp.COMMUNITY_NO_LLGR))
 }
 
 func (path *Path) IsLLGRStale() bool {
-	return slices.Contains(path.GetCommunities(), uint32(bgp.COMMUNITY_LLGR_STALE))
+	return slices.Contains(path.communities(), uint32(bgp.COMMUNITY_LLGR_STALE))
 }
 
 func (path *Path) GetSourceAs() uint32 {
@@ -499,41 +571,45 @@ func (a PathAttrs) Less(i, j int) bool {
 }
 
 func (path *Path) GetPathAttrs() []bgp.PathAttributeInterface {
-	deleted := NewBitmap(math.MaxUint8)
-	modified := make(map[uint]bgp.PathAttributeInterface)
+	// The deleted types as bits, and the newest attribute of each modified
+	// type: a path changes few, so a list beats a map.
+	var deleted [4]uint64
+	isDeleted := func(t bgp.BGPAttrType) bool { return deleted[t/64]&(1<<(t%64)) != 0 }
+	var buffer [8]bgp.PathAttributeInterface
+	modified := buffer[:0]
+	index := func(t bgp.BGPAttrType) int {
+		return slices.IndexFunc(modified, func(m bgp.PathAttributeInterface) bool { return m.GetType() == t })
+	}
 	p := path
 	for {
 		for _, t := range p.dels {
-			deleted.Flag(uint(t))
+			deleted[t/64] |= 1 << (t % 64)
 		}
 		if p.parent == nil {
-			list := PathAttrs(make([]bgp.PathAttributeInterface, 0, len(p.pathAttrs)))
+			list := PathAttrs(make([]bgp.PathAttributeInterface, 0, len(p.pathAttrs)+len(modified)))
 			// we assume that the original pathAttrs are
 			// in order, that is, other bgp speakers send
 			// attributes in order.
 			for _, a := range p.pathAttrs {
-				typ := uint(a.GetType())
-				if m, ok := modified[typ]; ok {
-					list = append(list, m)
-					delete(modified, typ)
-				} else if !deleted.GetFlag(typ) {
+				typ := a.GetType()
+				if i := index(typ); i >= 0 {
+					list = append(list, modified[i])
+					modified = slices.Delete(modified, i, i+1)
+				} else if !isDeleted(typ) {
 					list = append(list, a)
 				}
 			}
 			if len(modified) > 0 {
 				// Huh, some attributes were newly
 				// added. So we need to sort...
-				for _, m := range modified {
-					list = append(list, m)
-				}
+				list = append(list, modified...)
 				sort.Sort(list)
 			}
 			return list
 		} else {
 			for _, a := range p.pathAttrs {
-				typ := uint(a.GetType())
-				if _, ok := modified[typ]; !deleted.GetFlag(typ) && !ok {
-					modified[typ] = a
+				if typ := a.GetType(); !isDeleted(typ) && index(typ) < 0 {
+					modified = append(modified, a)
 				}
 			}
 		}
@@ -560,7 +636,7 @@ func (path *Path) getPathAttr(typ bgp.BGPAttrType) bgp.PathAttributeInterface {
 }
 
 func (path *Path) setPathAttr(a bgp.PathAttributeInterface) {
-	path.attrsHash = 0
+	atomic.StoreUint64(&path.attrsHash, 0)
 	if len(path.pathAttrs) == 0 {
 		path.pathAttrs = []bgp.PathAttributeInterface{a}
 	} else {
@@ -575,7 +651,7 @@ func (path *Path) setPathAttr(a bgp.PathAttributeInterface) {
 }
 
 func (path *Path) delPathAttr(typ bgp.BGPAttrType) {
-	path.attrsHash = 0
+	atomic.StoreUint64(&path.attrsHash, 0)
 	if len(path.dels) == 0 {
 		path.dels = []bgp.BGPAttrType{typ}
 	} else {
@@ -654,6 +730,27 @@ func (path *Path) GetAsList() []uint32 {
 	return path.getAsListOfSpecificType(true, true)
 }
 
+// HasAS tells whether GetAsList holds as, without making that list: a
+// sequence or a set holding it, or as 0 for any other segment, which
+// GetAsList lists as 0.
+func (path *Path) HasAS(as uint32) bool {
+	if aspath := path.GetAsPath(); aspath != nil {
+		for _, param := range aspath.Value {
+			switch param.GetType() {
+			case bgp.BGP_ASPATH_ATTR_TYPE_SEQ, bgp.BGP_ASPATH_ATTR_TYPE_SET:
+				if slices.Contains(param.GetAS(), as) {
+					return true
+				}
+			default:
+				if as == 0 {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
 func (path *Path) GetAsSeqList() []uint32 {
 	return path.getAsListOfSpecificType(true, false)
 }
@@ -712,38 +809,38 @@ func (path *Path) PrependAsn(asn uint32, repeat uint8, confed bool) {
 		segType = bgp.BGP_ASPATH_ATTR_TYPE_SEQ
 	}
 
-	original := path.GetAsPath()
-
-	asns := make([]uint32, repeat)
-	for i := range asns {
-		asns[i] = asn
+	var params []bgp.AsPathParamInterface
+	if original := path.GetAsPath(); original != nil {
+		params = original.Value
 	}
-
-	var asPath *bgp.PathAttributeAsPath
-	if original == nil {
-		asPath = bgp.NewPathAttributeAsPath([]bgp.AsPathParamInterface{})
-	} else {
-		asPath = cloneAsPath(original)
-	}
-
-	if len(asPath.Value) > 0 {
-		param := asPath.Value[0]
-		asList := param.GetAS()
-		if param.GetType() == segType {
-			if int(repeat)+len(asList) > 255 {
-				repeat = uint8(255 - len(asList))
-			}
-			newAsList := append(asns[:int(repeat)], asList...)
-			asPath.Value[0] = bgp.NewAs4PathParam(segType, newAsList)
-			asns = asns[int(repeat):]
+	repeated := func(n int, rest []uint32) []uint32 {
+		out := make([]uint32, n, n+len(rest))
+		for i := range n {
+			out[i] = asn
 		}
+		return append(out, rest...)
 	}
 
-	if len(asns) > 0 {
-		p := bgp.NewAs4PathParam(segType, asns)
-		asPath.Value = append([]bgp.AsPathParamInterface{p}, asPath.Value...)
+	// Only the first segment is new: the others are shared, as
+	// removeConfedAs shares them, since no segment is changed in place.
+	out := make([]bgp.AsPathParamInterface, 0, len(params)+1)
+	left := int(repeat)
+	if len(params) > 0 && params[0].GetType() == segType {
+		asList := params[0].GetAS()
+		n := max(0, min(left, 255-len(asList)))
+		left -= n
+		first := bgp.NewAs4PathParam(segType, repeated(n, asList))
+		if left > 0 {
+			out = append(out, bgp.NewAs4PathParam(segType, repeated(left, nil)))
+		}
+		out = append(append(out, first), params[1:]...)
+	} else {
+		if left > 0 {
+			out = append(out, bgp.NewAs4PathParam(segType, repeated(left, nil)))
+		}
+		out = append(out, params...)
 	}
-	path.setPathAttr(asPath)
+	path.setPathAttr(bgp.NewPathAttributeAsPath(out))
 }
 
 func isPrivateAS(as uint32) bool {
@@ -818,6 +915,15 @@ func (path *Path) ReplaceAS(localAS, peerAS uint32) *Path {
 		path.setPathAttr(bgp.NewPathAttributeAsPath(newASParams))
 	}
 	return path
+}
+
+// communities is the list of the COMMUNITIES attribute in effect, shared with
+// it: what GetCommunities copies, for callers that only read it.
+func (path *Path) communities() []uint32 {
+	if attr := path.getPathAttr(bgp.BGP_ATTR_TYPE_COMMUNITIES); attr != nil {
+		return attr.(*bgp.PathAttributeCommunities).Value
+	}
+	return nil
 }
 
 func (path *Path) GetCommunities() []uint32 {
@@ -987,6 +1093,11 @@ func (path *Path) SetMed(med int64, doReplace bool) error {
 	return nil
 }
 
+// HasLocalPref tells whether the path carries a LOCAL_PREF attribute.
+func (path *Path) HasLocalPref() bool {
+	return path.getPathAttr(bgp.BGP_ATTR_TYPE_LOCAL_PREF) != nil
+}
+
 func (path *Path) RemoveLocalPref() {
 	if path.getPathAttr(bgp.BGP_ATTR_TYPE_LOCAL_PREF) != nil {
 		path.delPathAttr(bgp.BGP_ATTR_TYPE_LOCAL_PREF)
@@ -1059,8 +1170,8 @@ func (lhs *Path) Equal(rhs *Path) bool {
 		return false
 	}
 	// The idea here is to calculate the hash of the attributes on demand
-	if lhs.attrsHash > 0 && rhs.attrsHash > 0 { // direct access to the hash to avoid unnecessary hash calculation
-		return lhs.attrsHash == rhs.attrsHash
+	if l, r := atomic.LoadUint64(&lhs.attrsHash), atomic.LoadUint64(&rhs.attrsHash); l > 0 && r > 0 { // direct access to the hash to avoid unnecessary hash calculation
+		return l == r
 	}
 	// slow path comparison, could happen as attributes flags is not part of the hash
 	for t, a := range lhsPathAttrs {
@@ -1320,24 +1431,26 @@ func (p *Path) ToLocal() *Path {
 	return path
 }
 
-func (p *Path) updateHash() {
-	p.attrsHash = fnv1a.Init64
+func (p *Path) updateHash() uint64 {
+	h := fnv1a.Init64
 	for _, a := range p.GetPathAttrs() {
 		d, _ := a.Serialize()
-		p.attrsHash = fnv1a.AddBytes64(p.attrsHash, d)
+		h = fnv1a.AddBytes64(h, d)
 	}
+	atomic.StoreUint64(&p.attrsHash, h)
+	return h
 }
 
 func (p *Path) SetHash(v uint64) {
-	p.attrsHash = v
+	atomic.StoreUint64(&p.attrsHash, v)
 }
 
 // GetHash returns the hash value of the path attributes.
 func (p *Path) GetHash() uint64 {
-	if p.attrsHash == 0 {
-		p.updateHash()
+	if h := atomic.LoadUint64(&p.attrsHash); h != 0 {
+		return h
 	}
-	return p.attrsHash
+	return p.updateHash()
 }
 
 func (p *Path) SetSource(peerInfo *PeerInfo) {
@@ -1348,6 +1461,10 @@ func (p *Path) SetSource(peerInfo *PeerInfo) {
 
 func (p *Path) LocalID() uint32 {
 	return p.localID
+}
+
+func (p *Path) SetLocalID(id uint32) {
+	p.localID = id
 }
 
 func (p *Path) RemoteID() uint32 {

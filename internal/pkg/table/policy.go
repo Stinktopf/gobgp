@@ -39,6 +39,19 @@ type PolicyOptions struct {
 	Info       *PeerInfo
 	OldNextHop netip.Addr
 	Validate   func(*Path) *Validation
+	// Statements, if set, keeps the statements of Info's neighbor for the
+	// next call. Its owner uses it from one goroutine.
+	Statements *Statements
+}
+
+// Statements are the statements of a neighbor in one direction, as
+// statementsFor made them, while the policy has not changed since.
+type Statements struct {
+	generation uint64
+	id         string
+	dir        PolicyDirection
+	neighbor   netip.Addr
+	list       []*Statement
 }
 
 type DefinedType int
@@ -642,8 +655,68 @@ func NewNextHopSet(c []string) (*NextHopSet, error) {
 }
 
 type NeighborSet struct {
-	name string
-	list []net.IPNet
+	name     string
+	list     []net.IPNet
+	hosts    map[netip.Addr]bool // the entries of a single address
+	prefixes []netip.Prefix      // the others
+}
+
+// newNeighborSet indexes list: a policy asks for every path it judges
+// whether its neighbor is in the set.
+func newNeighborSet(name string, list []net.IPNet) *NeighborSet {
+	s := &NeighborSet{name: name}
+	s.set(list)
+	return s
+}
+
+func (s *NeighborSet) set(list []net.IPNet) {
+	s.list, s.hosts, s.prefixes = list, map[netip.Addr]bool{}, nil
+	for _, n := range list {
+		p, ok := neighborPrefix(n)
+		switch {
+		case !ok:
+		case p.IsSingleIP():
+			s.hosts[p.Addr()] = true
+		default:
+			s.prefixes = append(s.prefixes, p)
+		}
+	}
+}
+
+// neighborPrefix is n as net.IPNet.Contains reads it: an IPv4 address with
+// an IPv6 mask takes the mask's last 32 bits. ok is false for an entry
+// Contains never matches.
+func neighborPrefix(n net.IPNet) (netip.Prefix, bool) {
+	ones, bits := n.Mask.Size()
+	if v4 := n.IP.To4(); v4 != nil {
+		a, _ := netip.AddrFromSlice(v4)
+		switch bits {
+		case 32:
+			return netip.PrefixFrom(a, ones), true
+		case 128:
+			return netip.PrefixFrom(a, max(ones-96, 0)), true
+		}
+		return netip.Prefix{}, false
+	}
+	a, ok := netip.AddrFromSlice(n.IP)
+	if !ok || bits != 128 {
+		return netip.Prefix{}, false
+	}
+	return netip.PrefixFrom(a, ones), true
+}
+
+// contains tells whether addr is in the set.
+func (s *NeighborSet) contains(addr netip.Addr) bool {
+	addr = addr.Unmap()
+	if s.hosts[addr] {
+		return true
+	}
+	for _, p := range s.prefixes {
+		if p.Contains(addr) {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *NeighborSet) Name() string {
@@ -659,7 +732,7 @@ func (lhs *NeighborSet) Append(arg DefinedSet) error {
 	if !ok {
 		return fmt.Errorf("type cast failed")
 	}
-	lhs.list = append(lhs.list, rhs.list...)
+	lhs.set(append(lhs.list, rhs.list...))
 	return nil
 }
 
@@ -681,7 +754,7 @@ func (lhs *NeighborSet) Remove(arg DefinedSet) error {
 			ps = append(ps, x)
 		}
 	}
-	lhs.list = ps
+	lhs.set(ps)
 	return nil
 }
 
@@ -690,7 +763,7 @@ func (lhs *NeighborSet) Replace(arg DefinedSet) error {
 	if !ok {
 		return fmt.Errorf("type cast failed")
 	}
-	lhs.list = rhs.list
+	lhs.set(rhs.list)
 	return nil
 }
 
@@ -718,10 +791,7 @@ func (s *NeighborSet) MarshalJSON() ([]byte, error) {
 }
 
 func NewNeighborSetFromApiStruct(name string, list []net.IPNet) (*NeighborSet, error) {
-	return &NeighborSet{
-		name: name,
-		list: list,
-	}, nil
+	return newNeighborSet(name, list), nil
 }
 
 func NewNeighborSet(c oc.NeighborSet) (*NeighborSet, error) {
@@ -751,10 +821,7 @@ func NewNeighborSet(c oc.NeighborSet) (*NeighborSet, error) {
 		}
 		list = append(list, *cidr)
 	}
-	return &NeighborSet{
-		name: name,
-		list: list,
-	}, nil
+	return newNeighborSet(name, list), nil
 }
 
 type singleAsPathMatchMode int
@@ -1054,6 +1121,27 @@ func (lhs *regExpSet) Replace(arg DefinedSet) error {
 
 type CommunitySet struct {
 	regExpSet
+	// literals holds per expression of list the community it matches alone,
+	// if it is one written out: it is compared as a number, not as text.
+	literals []literal
+}
+
+func (s *CommunitySet) Append(arg DefinedSet) error {
+	err := s.regExpSet.Append(arg)
+	s.literals = literalsOf(s.list)
+	return err
+}
+
+func (s *CommunitySet) Remove(arg DefinedSet) error {
+	err := s.regExpSet.Remove(arg)
+	s.literals = literalsOf(s.list)
+	return err
+}
+
+func (s *CommunitySet) Replace(arg DefinedSet) error {
+	err := s.regExpSet.Replace(arg)
+	s.literals = literalsOf(s.list)
+	return err
 }
 
 func (s *CommunitySet) List() []string {
@@ -1201,6 +1289,7 @@ func NewCommunitySet(c oc.CommunitySet) (*CommunitySet, error) {
 			name: name,
 			list: list,
 		},
+		literals: literalsOf(list),
 	}, nil
 }
 
@@ -1523,22 +1612,18 @@ func (c *NeighborCondition) Evaluate(path *Path, options *PolicyOptions) bool {
 		neighbor = options.Info.Address
 	}
 
+	return c.matches(neighbor)
+}
+
+// matches tells whether the condition holds for routes to or from this neighbor.
+func (c *NeighborCondition) matches(neighbor netip.Addr) bool {
+	if len(c.set.list) == 0 {
+		return true
+	}
 	if !neighbor.IsValid() {
 		return false
 	}
-	result := false
-	for _, n := range c.set.list {
-		if n.Contains(neighbor.AsSlice()) {
-			result = true
-			break
-		}
-	}
-
-	if c.option == MATCH_OPTION_INVERT {
-		result = !result
-	}
-
-	return result
+	return c.set.contains(neighbor) != (c.option == MATCH_OPTION_INVERT)
 }
 
 func (c *NeighborCondition) Name() string { return c.set.name }
@@ -1649,14 +1734,20 @@ func (c *CommunityCondition) Option() MatchOption {
 }
 
 func (c *CommunityCondition) Evaluate(path *Path, _ *PolicyOptions) bool {
-	cs := path.GetCommunities()
+	cs := path.communities()
 	result := false
-	for _, x := range c.set.list {
-		result = false
-		for _, y := range cs {
-			if x.MatchString(fmt.Sprintf("%d:%d", y>>16, y&0x0000ffff)) {
-				result = true
-				break
+	var text []byte
+	for i, x := range c.set.list {
+		if l := c.set.literals[i]; l.ok {
+			result = slices.Contains(cs, l.value)
+		} else {
+			result = false
+			for _, y := range cs {
+				text = appendCommunity(text[:0], y)
+				if x.Match(text) {
+					result = true
+					break
+				}
 			}
 		}
 		if c.option == MATCH_OPTION_ALL && !result {
@@ -1670,6 +1761,35 @@ func (c *CommunityCondition) Evaluate(path *Path, _ *PolicyOptions) bool {
 		result = !result
 	}
 	return result
+}
+
+// literal is the community an expression matches alone, if it is one written
+// out, as ParseCommunityRegexp makes it.
+type literal struct {
+	value uint32
+	ok    bool
+}
+
+var _regexpLiteralCommunity = regexp.MustCompile(`^\^(0|[1-9]\d{0,4}):(0|[1-9]\d{0,4})\$$`) // as appendCommunity writes it, no leading zeros
+
+// literalsOf is the literal of each expression in list.
+func literalsOf(list []*regexp.Regexp) []literal {
+	out := make([]literal, len(list))
+	for i, x := range list {
+		if m := _regexpLiteralCommunity.FindStringSubmatch(x.String()); m != nil {
+			hi, err1 := strconv.ParseUint(m[1], 10, 16)
+			lo, err2 := strconv.ParseUint(m[2], 10, 16)
+			out[i] = literal{uint32(hi<<16 | lo), err1 == nil && err2 == nil}
+		}
+	}
+	return out
+}
+
+// appendCommunity appends a community as text, as fmt "%d:%d" writes it.
+func appendCommunity(b []byte, c uint32) []byte {
+	b = strconv.AppendUint(b, uint64(c>>16), 10)
+	b = append(b, ':')
+	return strconv.AppendUint(b, uint64(c&0x0000ffff), 10)
 }
 
 func (c *CommunityCondition) Name() string { return c.set.name }
@@ -1838,7 +1958,7 @@ func (c *CommunityCountCondition) Type() ConditionType {
 // Evaluate compares the number of communities in the message's community
 // attributes with the one in condition.
 func (c *CommunityCountCondition) Evaluate(path *Path, _ *PolicyOptions) bool {
-	count := uint32(len(path.GetCommunities()))
+	count := uint32(len(path.communities()))
 	switch c.operator {
 	case ATTRIBUTE_EQ:
 		return count == c.count
@@ -3332,8 +3452,18 @@ type RoutingPolicy struct {
 	policyMap     map[string]*Policy
 	statementMap  map[string]*Statement
 	assignmentMap map[string]*Assignment
-	mu            sync.RWMutex
-	logger        *slog.Logger
+	// statements holds per assignment, direction and neighbor the statements
+	// whose neighbor conditions hold for that neighbor, in order. Every change
+	// clears it.
+	statements sync.Map
+	// trimmed holds per statement with neighbor conditions the same without
+	// them, for the lists in statements. Every change clears it.
+	trimmed sync.Map
+	// generation counts the changes, so that Statements kept elsewhere are
+	// known to be old. Written with mu held, read with it.
+	generation uint64
+	mu         sync.RWMutex
+	logger     *slog.Logger
 }
 
 func (r *RoutingPolicy) ApplyPolicy(id string, dir PolicyDirection, before *Path, options *PolicyOptions) *Path {
@@ -3350,10 +3480,19 @@ func (r *RoutingPolicy) ApplyPolicy(id string, dir PolicyDirection, before *Path
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 
-	for _, p := range r.getPolicy(id, dir) {
-		result, after = p.Apply(r.logger, after, options)
-		if result != ROUTE_TYPE_NONE {
-			break
+	if options != nil && options.Info != nil && options.Info.Address.IsValid() {
+		// The others cannot match: their neighbor conditions do not hold.
+		for _, s := range r.kept(id, dir, options) {
+			if result, after = s.Apply(r.logger, after, options); result != ROUTE_TYPE_NONE {
+				break
+			}
+		}
+	} else {
+		for _, p := range r.getPolicy(id, dir) {
+			result, after = p.Apply(r.logger, after, options)
+			if result != ROUTE_TYPE_NONE {
+				break
+			}
 		}
 	}
 	if result == ROUTE_TYPE_NONE {
@@ -3365,6 +3504,79 @@ func (r *RoutingPolicy) ApplyPolicy(id string, dir PolicyDirection, before *Path
 	default:
 		return nil
 	}
+}
+
+// kept is statementsFor the neighbor of options, from options.Statements if
+// they are still those. Callers hold r.mu.
+func (r *RoutingPolicy) kept(id string, dir PolicyDirection, options *PolicyOptions) []*Statement {
+	neighbor := options.Info.Address
+	c := options.Statements
+	if c == nil {
+		return r.statementsFor(id, dir, neighbor)
+	}
+	if c.list == nil || c.generation != r.generation || c.dir != dir || c.neighbor != neighbor || c.id != id {
+		*c = Statements{r.generation, id, dir, neighbor, r.statementsFor(id, dir, neighbor)}
+		if c.list == nil {
+			c.list = []*Statement{}
+		}
+	}
+	return c.list
+}
+
+type statementKey struct {
+	id       string
+	dir      PolicyDirection
+	neighbor netip.Addr
+}
+
+// statementsFor returns the statements of the policies assigned to id in this
+// direction whose neighbor conditions hold for the neighbor, in order, and
+// without those conditions: they hold. Callers hold r.mu.
+func (r *RoutingPolicy) statementsFor(id string, dir PolicyDirection, neighbor netip.Addr) []*Statement {
+	key := statementKey{id, dir, neighbor}
+	if v, ok := r.statements.Load(key); ok {
+		return v.([]*Statement)
+	}
+	var list []*Statement
+	for _, p := range r.getPolicy(id, dir) {
+		for _, s := range p.Statements {
+			if !slices.ContainsFunc(s.Conditions, func(c Condition) bool {
+				n, ok := c.(*NeighborCondition)
+				return ok && !n.matches(neighbor)
+			}) {
+				list = append(list, r.trim(s))
+			}
+		}
+	}
+	r.statements.Store(key, list)
+	return list
+}
+
+// changed forgets the statements made for neighbors. Callers hold r.mu for writing.
+func (r *RoutingPolicy) changed() {
+	r.statements.Clear()
+	r.trimmed.Clear()
+	r.generation++
+}
+
+// trim is a statement without its neighbor conditions, one copy for every
+// neighbor whose list holds it.
+func (r *RoutingPolicy) trim(s *Statement) *Statement {
+	if !slices.ContainsFunc(s.Conditions, isNeighborCondition) {
+		return s
+	}
+	if v, ok := r.trimmed.Load(s); ok {
+		return v.(*Statement)
+	}
+	t := *s
+	t.Conditions = slices.DeleteFunc(slices.Clone(s.Conditions), isNeighborCondition)
+	v, _ := r.trimmed.LoadOrStore(s, &t)
+	return v.(*Statement)
+}
+
+func isNeighborCondition(c Condition) bool {
+	_, ok := c.(*NeighborCondition)
+	return ok
 }
 
 func (r *RoutingPolicy) getPolicy(id string, dir PolicyDirection) []*Policy {
@@ -3723,6 +3935,7 @@ func (r *RoutingPolicy) GetDefinedSet(typ DefinedType, name string) (*oc.Defined
 
 func (r *RoutingPolicy) AddDefinedSet(s DefinedSet, replace bool) error {
 	r.mu.Lock()
+	r.changed()
 	defer r.mu.Unlock()
 
 	if m, ok := r.definedSetMap[s.Type()]; !ok {
@@ -3741,6 +3954,7 @@ func (r *RoutingPolicy) AddDefinedSet(s DefinedSet, replace bool) error {
 
 func (r *RoutingPolicy) DeleteDefinedSet(a DefinedSet, all bool) (err error) {
 	r.mu.Lock()
+	r.changed()
 	defer r.mu.Unlock()
 
 	if m, ok := r.definedSetMap[a.Type()]; !ok {
@@ -3779,6 +3993,7 @@ func (r *RoutingPolicy) GetStatement(name string) []*oc.Statement {
 
 func (r *RoutingPolicy) AddStatement(st *Statement) (err error) {
 	r.mu.Lock()
+	r.changed()
 	defer r.mu.Unlock()
 
 	for _, c := range st.Conditions {
@@ -3799,6 +4014,7 @@ func (r *RoutingPolicy) AddStatement(st *Statement) (err error) {
 
 func (r *RoutingPolicy) DeleteStatement(st *Statement, all bool) (err error) {
 	r.mu.Lock()
+	r.changed()
 	defer r.mu.Unlock()
 
 	m := r.statementMap
@@ -3845,6 +4061,7 @@ func (r *RoutingPolicy) GetPolicy(name string) []*oc.PolicyDefinition {
 
 func (r *RoutingPolicy) AddPolicy(x *Policy, refer bool) (err error) {
 	r.mu.Lock()
+	r.changed()
 	defer r.mu.Unlock()
 
 	for _, st := range x.Statements {
@@ -3881,6 +4098,7 @@ func (r *RoutingPolicy) AddPolicy(x *Policy, refer bool) (err error) {
 
 func (r *RoutingPolicy) DeletePolicy(x *Policy, all, preserve bool, activeId []string) (err error) {
 	r.mu.Lock()
+	r.changed()
 	defer r.mu.Unlock()
 
 	pMap := r.policyMap
@@ -3941,6 +4159,7 @@ func (r *RoutingPolicy) GetPolicyAssignment(id string, dir PolicyDirection) (Rou
 
 func (r *RoutingPolicy) AddPolicyAssignment(id string, dir PolicyDirection, policies []*oc.PolicyDefinition, def RouteType) (err error) {
 	r.mu.Lock()
+	r.changed()
 	defer r.mu.Unlock()
 
 	ps := make([]*Policy, 0, len(policies))
@@ -3981,6 +4200,7 @@ func (r *RoutingPolicy) AddPolicyAssignment(id string, dir PolicyDirection, poli
 
 func (r *RoutingPolicy) DeletePolicyAssignment(id string, dir PolicyDirection, policies []*oc.PolicyDefinition, all bool) (err error) {
 	r.mu.Lock()
+	r.changed()
 	defer r.mu.Unlock()
 
 	ps := make([]*Policy, 0, len(policies))
@@ -4029,6 +4249,7 @@ func (r *RoutingPolicy) DeletePolicyAssignment(id string, dir PolicyDirection, p
 
 func (r *RoutingPolicy) SetPolicyAssignment(id string, dir PolicyDirection, policies []*oc.PolicyDefinition, def RouteType) (err error) {
 	r.mu.Lock()
+	r.changed()
 	defer r.mu.Unlock()
 
 	ps := make([]*Policy, 0, len(policies))
@@ -4056,6 +4277,7 @@ func (r *RoutingPolicy) SetPolicyAssignment(id string, dir PolicyDirection, poli
 
 func (r *RoutingPolicy) Initialize() error {
 	r.mu.Lock()
+	r.changed()
 	defer r.mu.Unlock()
 
 	if err := r.reload(oc.RoutingPolicy{}); err != nil {
@@ -4084,6 +4306,7 @@ func (r *RoutingPolicy) setPeerPolicy(id string, c oc.ApplyPolicy) {
 
 func (r *RoutingPolicy) SetPeerPolicy(peerId string, c oc.ApplyPolicy) error {
 	r.mu.Lock()
+	r.changed()
 	defer r.mu.Unlock()
 
 	r.setPeerPolicy(peerId, c)
@@ -4096,6 +4319,7 @@ func (r *RoutingPolicy) Reset(rp *oc.RoutingPolicy, ap map[string]oc.ApplyPolicy
 	}
 
 	r.mu.Lock()
+	r.changed()
 	defer r.mu.Unlock()
 
 	if err := r.reload(*rp); err != nil {

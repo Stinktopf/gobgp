@@ -167,6 +167,35 @@ func TestMetrics(test *testing.T) {
 
 	cancel()
 	<-goroutineCh
+
+	// The paths t added and deleted reached s as prefixes announced and withdrawn.
+	assert.Eventually(func() bool {
+		updates, announced, withdrawn := s.ReceivedPrefixes()
+		return updates > 0 && announced > 0 && withdrawn > 0
+	}, 5*time.Second, 50*time.Millisecond)
+	families, err := registry.Gather()
+	assert.NoError(err)
+	found := map[string]bool{}
+	for _, f := range families {
+		found[f.GetName()] = true
+	}
+	assert.True(found["bgp_handled_update_total"])
+	assert.True(found["bgp_received_prefixes_total"])
+	assert.True(found["bgp_peer_state"])
+
+	// Without the metrics per peer, those of the whole server remain.
+	countPeers = false
+	defer func() { countPeers = true }()
+	families, err = registry.Gather()
+	assert.NoError(err)
+	clear(found)
+	for _, f := range families {
+		found[f.GetName()] = true
+	}
+	assert.False(found["bgp_peer_state"])
+	assert.False(found["bgp_routes_received"])
+	assert.True(found["bgp_handled_update_total"])
+	assert.True(found["bgp_obgp_known_prefixes"])
 }
 
 func TestFSMLoopMetrics(t *testing.T) {

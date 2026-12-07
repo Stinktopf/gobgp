@@ -1,7 +1,10 @@
-.venv
-__pycache__/
-*.pyc
-*.pyo
-*.pyd
-.Python
-*.swp
+# The main build context only provides the controller and the replay feeder; the daemon
+# sources come from the "daemon" build context.
+*
+!pyproject.toml
+!uv.lock
+!controller/
+!go.mod
+!go.sum
+!pkg/packet/
+!cmd/obgp-replay/

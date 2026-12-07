@@ -1,0 +1,9 @@
+name: real-fill-drain-20
+description: Every router announces up to 20 prefixes of its AS, then withdraws half of them.
+steps:
+  - announce_real: {per_router: 20, rate: 100}
+  - until_stable: {timeout: 1800}
+  - wait: 30
+  - withdraw: {percent: 50, router: all}
+  - until_stable: {timeout: 1800}
+  - wait: 30

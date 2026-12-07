@@ -16,6 +16,7 @@
 package server
 
 import (
+	"context"
 	"fmt"
 	"log/slog"
 	"net"
@@ -96,7 +97,18 @@ func newDynamicPeer(g *oc.Global, neighborAddress string, pg *oc.PeerGroup, loc 
 }
 
 type peer struct {
-	tableId           string
+	tableId string
+	// addr and rsClient are the neighbor's address and whether it is a route
+	// server client, as it was added: neither changes later, tableId follows them.
+	addr     netip.Addr
+	rsClient bool
+	// exportStatements keeps its export statements, see table.Statements.
+	// Only the server's goroutine uses it, as s.options.
+	exportStatements table.Statements
+	// class is its export class when exported last made it, classID its number.
+	class             exportClass
+	classID           int
+	operaSlot         int // its entry in the operaUpdate being handled, see slot
 	fsm               *fsm
 	adjRibIn          *table.AdjRib
 	policy            *table.RoutingPolicy
@@ -119,7 +131,9 @@ func newPeer(g *oc.Global, conf *oc.Neighbor, state bgp.FSMState, loc *table.Tab
 		sentPaths:           make(map[table.PathDestLocalKey]map[uint32]struct{}),
 		sendMaxPathFiltered: make(map[table.PathLocalKey]struct{}),
 	}
-	if peer.isRouteServerClient() {
+	peer.addr = conf.State.NeighborAddress
+	peer.rsClient = conf.RouteServer.Config.RouteServerClient
+	if peer.rsClient {
 		peer.tableId = conf.State.NeighborAddress.String()
 	} else {
 		peer.tableId = table.GLOBAL_RIB_NAME
@@ -141,6 +155,11 @@ func (peer *peer) AS() uint32 {
 	peer.fsm.lock.Lock()
 	defer peer.fsm.lock.Unlock()
 	return peer.fsm.pConf.State.PeerAs
+}
+
+// address is the neighbor's address, which ID writes as text.
+func (peer *peer) address() netip.Addr {
+	return peer.addr
 }
 
 func (peer *peer) ID() string {
@@ -175,9 +194,7 @@ func (peer *peer) isIBGPPeer() bool {
 }
 
 func (peer *peer) isRouteServerClient() bool {
-	peer.fsm.lock.Lock()
-	defer peer.fsm.lock.Unlock()
-	return peer.fsm.pConf.RouteServer.Config.RouteServerClient
+	return peer.rsClient
 }
 
 func (peer *peer) isSecondaryRouteEnabled() bool {
@@ -524,7 +541,7 @@ func (peer *peer) filterPathFromSourcePeer(path, old *table.Path) *table.Path {
 			// be withdrawn in order to signal the client to distribute routes
 			// with the specific RT to Route Reflector.
 			return path
-		} else if !path.IsWithdraw && old != nil && old.GetSource().Address.String() != peer.ID() {
+		} else if !path.IsWithdraw && old != nil && old.GetSource().Address != peer.address() {
 			// Say, peer A and B advertized same prefix P, and best path
 			// calculation chose a path from B as best. When B withdraws prefix
 			// P, best path calculation chooses the path from A as best. For
@@ -535,10 +552,12 @@ func (peer *peer) filterPathFromSourcePeer(path, old *table.Path) *table.Path {
 			return old.Clone(true)
 		}
 	}
-	peer.fsm.logger.Debug("From me, ignore",
-		slog.String("Topic", "Peer"),
-		slog.String("Key", peer.ID()),
-		slog.String("Data", path.String()))
+	if peer.fsm.logger.Enabled(context.Background(), slog.LevelDebug) { // the path as text only when logged
+		peer.fsm.logger.Debug("From me, ignore",
+			slog.String("Topic", "Peer"),
+			slog.String("Key", peer.ID()),
+			slog.String("Data", path.String()))
+	}
 	return nil
 }
 
@@ -636,7 +655,12 @@ func (peer *peer) handleUpdate(e *fsmMsg) ([]*table.Path, []bgp.Family, bool) {
 				allowOwnAS := int(peer.fsm.pConf.AsPathOptions.Config.AllowOwnAs)
 				peer.fsm.lock.Unlock()
 				if hasOwnASLoop(localAS, allowOwnAS, aspath) {
+					// The update still replaces the route the peer sent before
+					// (RFC 4271, 9.1.2): it is withdrawn, not left stale. A
+					// peer in the confederation sends such paths, since its
+					// check sees confederation segments as AS 0.
 					path.SetRejected(true)
+					paths = append(paths, path.Clone(true))
 					continue
 				}
 			}
@@ -654,6 +678,7 @@ func (peer *peer) handleUpdate(e *fsmMsg) ([]*table.Path, []bgp.Family, bool) {
 						slog.String("Data", path.String()))
 
 					path.SetRejected(true)
+					paths = append(paths, path.Clone(true)) // as for an AS loop: the route before goes
 					continue
 				}
 			}

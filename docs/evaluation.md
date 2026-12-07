@@ -134,7 +134,7 @@ Every run is checked at its end against its reference, whatever its scenario che
 | Paths against the relations, more than BGP | more than in the reference. Paths with an `AS_SET` are not judged |
 | Loops on the way, longer than BGP | longer than in every BGP run of the cell by more than two sampling intervals |
 | Black holes on the way, longer than BGP | the same for black holes |
-| Routers wait without a route | blocked longer than two sampling intervals, under refresh pruning longer than the wait for a route refresh plus two sampling intervals |
+| Routers wait without a route | blocked longer than two sampling intervals, under refresh pruning longer than the wait for a route refresh plus two sampling intervals, not counted after a step withdrew every prefix |
 | Sessions dropped without a step | drops no step explains |
 | At rest where the simulator never rests | a run comes to rest where the simulator never did |
 | No final check | skipped, for tables above 2000 prefixes or a router that does not answer twice within 120 s |

@@ -334,6 +334,18 @@ def test_a_run_tells_reach_loops_and_blocking_from_its_final_check_and_samples()
     assert out["flaps"] == 1 and out["sessions_down_end"] == 1  # r1 lost a session at 5 s, r2 has one down at the end
 
 
+def test_blocking_after_every_prefix_was_withdrawn_does_not_count():
+    e = Experiment.model_validate({"name": "x", "sampling": {"interval": 1.0}, "topologies": ["noble-eu"], "scenarios": ["fill-60"],
+                                   "variants": [{"name": "a", "mode": "obgp-rp"}]})
+    run = {"watched": ["r1"], "events": [{"name": "announce", "t": 0.0}, {"name": "announced", "t": 1.0},
+                      {"name": "withdraw", "t": 4.0, "percent": 100, "expected": 0},
+                      {"name": "final", "t": 9.0, "prefixes": 0, "held": {"r1": 0}, "loops": 0, "holes": 0, "problems": []}]}
+    row = lambda t: {"t": t, "router": "r1", "destinations": 2, "paths": 2, "known": 2, "blocked": 1 if 2 <= t < 7 else 0, "path_len_avg": 1}
+    dataset = type("D", (), {"experiment": e, "samples": lambda self, k: [row(t) for t in range(0, 10)]})()
+    out = analysis.run_metrics(dataset, RunKey("t", "a", "s", 1), run)
+    assert out["blocked_s"] == 2.0 and out["blocked_max"] == 1  # 2 s and 3 s count, from the withdrawal on none
+
+
 def test_session_drops_count_only_where_no_step_touched_the_session():
     e = Experiment.model_validate({"name": "x", "sampling": {"interval": 1.0}, "topologies": ["noble-eu"], "scenarios": ["fill-60"],
                                    "variants": [{"name": "a", "mode": "obgp-rp"}]})

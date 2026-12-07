@@ -80,7 +80,8 @@ flaps_unplanned, down_unplanned  the same for sessions no step touched:
 
 Blocking, from the prefixes each router counts as blocked: a valid path
 set aside and none admitted, so no route, in every pruning mode; under
-refresh pruning the router waits for a route refresh:
+refresh pruning the router waits for a route refresh. Not counted after
+a step withdrew every prefix, when no route can exist:
 blocked_s       seconds in which any router had a blocked prefix
 blocked_max     the most prefixes blocked at one router at once
 
@@ -136,7 +137,7 @@ from . import profile
 from .config import write_atomic
 from .results import COUNTERS, Dataset, RunKey
 
-VERSION = 51  # of the metrics: a change recomputes the cached summaries
+VERSION = 52  # of the metrics: a change recomputes the cached summaries
 METRICS = ["convergence_s", "settle_s", "settle_end_s", "hold_churn", "oscillates", "rest_s", "unreached", "stale_end", "loops_end", "holes_end", "loops_s", "loops_max", "holes_s", "holes_max", "loops_beyond_s", "holes_beyond_s", "flaps", "sessions_down_end", "flaps_unplanned", "down_unplanned", "hops_sampled",
            "blocked_s", "blocked_max", "known_mean", "sample_hz", "sample_hz_min", "host_cpu_max", "host_others_spread", "host_others_mean", "adj_in_mean", "rib_mean", "rib_max", "suppressed_mean",
            "selected_mean", "path_len_avg", "rss_mean", "heap_mean", "objects_mean", "cpu_s_mean", "updates_prefix_max", "prefixes_update",
@@ -514,6 +515,20 @@ def lasting(checks: list, start: float, end: float, least: float) -> tuple[float
     return union(spans["loops"]), union(spans["holes"])
 
 
+def drained(events: list[dict]):
+    """Whether no prefix exists at a time: after a withdrawal of every prefix, until the next announcement."""
+    spans, start = [], None
+    for e in sorted(events, key=lambda e: e["t"]):
+        if e["name"] == "withdraw" and e.get("expected") == 0:
+            start = e["t"] if start is None else start
+        elif e["name"] == "announce" and start is not None:
+            spans.append((start, e["t"]))
+            start = None
+    if start is not None:
+        spans.append((start, float("inf")))
+    return lambda t: any(a <= t < b for a, b in spans)
+
+
 def run_metrics(dataset: Dataset, key: RunKey, run: dict | None = None) -> dict:
     run = run or dataset.run(key)
     sampling = dataset.experiment.sampling_of(key.variant)
@@ -633,9 +648,12 @@ def run_metrics(dataset: Dataset, key: RunKey, run: dict | None = None) -> dict:
             out[metric] = max(mean(v) for v in values)
     # Blocking: prefixes with a valid path set aside and none admitted, so
     # without a route. The most at one router, and how long any was blocked.
+    # After a step withdrew every prefix, none exists: a path set aside is one whose withdrawal is still on its way.
     if any(values_of(by_t[t], "blocked") is not None for t in window):
-        out["blocked_max"] = max((r.get("blocked") or 0) for t in window for r in by_t[t])
-        out["blocked_s"] = round(sum(b - a for a, b in zip(window, window[1:]) if any(r.get("blocked") for r in by_t[a])), 3)
+        gone = drained(events)
+        kept = [t for t in window if not gone(t)]
+        out["blocked_max"] = max((r.get("blocked") or 0) for t in kept for r in by_t[t]) if kept else 0
+        out["blocked_s"] = round(sum(b - a for a, b in zip(window, window[1:]) if not gone(a) and any(r.get("blocked") for r in by_t[a])), 3)
     # Loops on the way, from the next hops the routers sampled on every change of their table.
     checks: list = []
     if sampling.paths and (found := loops_on_the_way(dataset, key, run, hops, window[0], window[-1], checks=checks)) is not None:

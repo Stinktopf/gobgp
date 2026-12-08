@@ -1,5 +1,5 @@
 name: upstream-compare
-description: Upstream GoBGP fc80fdf6 with only the lab's measurement switches and its count of prefixes per UPDATE (df741cba) against the fork's BGP, NS-BGP, OBGP and NS-OBGP with refresh pruning, with and without a neighbor's own paths out of its table, on the 128 largest networks of the Internet's core with their real prefixes. The three routers with the most neighbors keep CPU profiles from the first announcement until rest, and the routers read no paths while they sample.
+description: Upstream GoBGP fc80fdf6 with only the lab's measurement switches and its count of prefixes per UPDATE (df741cba) against the fork's BGP, NS-BGP, OBGP and NS-OBGP with refresh and with soft pruning, each with and without a neighbor's own paths out of its table, on the 128 largest networks of the Internet's core with their real prefixes. The three routers with the most neighbors keep CPU profiles from the first announcement until rest, and the routers read no paths while they sample.
 runs: 9
 cluster: {cpus: 128, memory_mb: 262144, memory_min_mb: 262144}
 bgp: {procs: 2}
@@ -12,6 +12,8 @@ variants:
   - {name: obgp-rp-pn, mode: obgp-rp, per_neighbor: true}
   - {name: obgp-rs-pn, mode: obgp-rs, per_neighbor: true}
   - {name: obgp-ro-pn, mode: obgp-ro, per_neighbor: true}
+  - {name: obgp-sp-pn, mode: obgp-sp, per_neighbor: true}
+  - {name: obgp-so-pn, mode: obgp-so, per_neighbor: true}
 topologies: [core-128]
 scenarios:
   - real-fill-20

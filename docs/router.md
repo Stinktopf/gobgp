@@ -39,7 +39,8 @@ Lab and simulator name combinations of these settings as modes.
 | `obgp-rp` | OBGP with the defaults, refresh pruning |
 | `obgp-sp`, `obgp-hp`, `obgp-np` | the same with soft, hard or no pruning |
 | `obgp-rs`, `obgp-ro` | refresh pruning that waits only for paths that may be stale, `-ro` also with a neighbor's own paths out of its table, for the lab's comparison |
-| `obgp-rp-pn`, `obgp-rs-pn`, `obgp-ro-pn`, `obgp-sp-pn`, `obgp-hp-pn`, `obgp-np-pn` | the same with a table per eBGP neighbor, forwarding per ingress |
+| `obgp-so` | soft pruning with a neighbor's own paths out of its table |
+| `obgp-rp-pn`, `obgp-rs-pn`, `obgp-ro-pn`, `obgp-so-pn`, `obgp-sp-pn`, `obgp-hp-pn`, `obgp-np-pn` | the same with a table per eBGP neighbor, forwarding per ingress |
 | `obgp-paper` | every setting as in the IFIP Networking 2026 paper, one table |
 | `bgp-pn` | NS-BGP: BGP with a table per eBGP neighbor, forwarding per ingress |
 | `hybrid-…`, `random-…` | one of these on some routers, BGP on the others |

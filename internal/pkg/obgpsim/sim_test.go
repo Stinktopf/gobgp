@@ -953,7 +953,9 @@ func TestOBGPSendsEachNeighborOneUpdateAfterAnAnnouncement(t *testing.T) {
 }
 
 // A link that comes up at rest changes no export: only the new link carries
-// messages afterwards, one each way at most.
+// messages afterwards, one each way at most. With own paths out a table per
+// neighbor can be empty at rest, and Theorem 5 lets its export change once:
+// one more announcement on that session.
 func TestALinkUpAtRestChangesNoOtherExport(t *testing.T) {
 	for routers := 3; routers <= 4; routers++ {
 		for _, links := range Topologies(routers) {
@@ -973,6 +975,8 @@ func TestALinkUpAtRestChangesNoOtherExport(t *testing.T) {
 						for s, c := range after {
 							if s == [2]int{l[0], l[1]} || s == [2]int{l[1], l[0]} {
 								assert.LessOrEqual(t, c, 1, "%s %v up %v", m, links, l)
+							} else if m == OBGPSoftOwnPN {
+								assert.Contains(t, []int{before[s], before[s] + 1}, c, "%s %v up %v session %v", m, links, l, s)
 							} else {
 								assert.Equal(t, before[s], c, "%s %v up %v session %v", m, links, l, s)
 							}

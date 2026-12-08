@@ -60,20 +60,24 @@ const (
 // Refresh pruning that waits only for paths that may be stale, as gobgpd's
 // with GOBGP_OPERA_REFRESH_WAIT=suspect, and that besides keeps a neighbor's
 // own paths out of its table, GOBGP_OPERA_OWN=out. Played only where named,
-// as by a prediction of a lab variant that runs them.
+// as by a prediction of a lab variant that runs them. obgp-so is soft
+// pruning with own paths out, an export filter the proofs cover.
 const (
 	OBGPSuspect   Mode = "obgp-rs"
 	OBGPOwn       Mode = "obgp-ro"
+	OBGPSoftOwn   Mode = "obgp-so"
 	OBGPSuspectPN Mode = "obgp-rs-pn"
 	OBGPOwnPN     Mode = "obgp-ro-pn"
+	OBGPSoftOwnPN Mode = "obgp-so-pn"
 )
 
 // Named are the modes played only where named.
-var Named = []Mode{OBGPSuspect, OBGPOwn, OBGPSuspectPN, OBGPOwnPN}
+var Named = []Mode{OBGPSuspect, OBGPOwn, OBGPSoftOwn, OBGPSuspectPN, OBGPOwnPN}
 
 // BothTables are the modes with one table and those with a table per
-// neighbor, for a search that plays both in one pass.
-var BothTables = []Mode{BGP, OBGP, OBGPSoft, OBGPHard, OBGPNP, OBGPPaper, BGPPN, OBGPPN, OBGPSoftPN, OBGPHardPN, OBGPNPPN}
+// neighbor, for a search that plays both in one pass, with soft pruning and
+// own paths out among the latter.
+var BothTables = []Mode{BGP, OBGP, OBGPSoft, OBGPHard, OBGPNP, OBGPPaper, BGPPN, OBGPPN, OBGPSoftPN, OBGPHardPN, OBGPNPPN, OBGPSoftOwnPN}
 
 // Base is the mode without its tables per neighbor, NS-BGP itself.
 func (m Mode) Base() Mode {
@@ -91,9 +95,9 @@ func (m Mode) plain() bool { return m == BGP || m == BGPPN }
 // others run iBGP natively and count them.
 func (m Mode) options() table.OperaOptions {
 	m = m.Base()
-	pruning := map[Mode]table.Pruning{OBGPSoft: table.PruneSoft, OBGPHard: table.PruneHard, OBGPNP: table.PruneOff, OBGPPaper: table.PruneHard}[m]
+	pruning := map[Mode]table.Pruning{OBGPSoft: table.PruneSoft, OBGPSoftOwn: table.PruneSoft, OBGPHard: table.PruneHard, OBGPNP: table.PruneOff, OBGPPaper: table.PruneHard}[m]
 	return table.OperaOptions{Enabled: !m.plain(), Pruning: pruning, FilterIBGP: m == OBGPPaper, ReceivedSetOrder: m == OBGPPaper, IgnoreConfedHops: m == OBGPPaper,
-		OwnPathsOut: OwnPathsOut || m == OBGPOwn, SelectiveRefresh: SelectiveRefresh || m == OBGPSuspect || m == OBGPOwn}
+		OwnPathsOut: OwnPathsOut || m == OBGPOwn || m == OBGPSoftOwn, SelectiveRefresh: SelectiveRefresh || m == OBGPSuspect || m == OBGPOwn}
 }
 
 // calculate runs the decision of router r.

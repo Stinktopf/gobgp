@@ -53,6 +53,8 @@ VARIANTS = {
     "-ro": (" with refresh pruning for stale paths, own paths out", "as -rs, and with tables per neighbor a neighbor's own paths out of its table",
             {**BUILT, "GOBGP_OPERA_PRUNING": "refresh", "GOBGP_OPERA_REFRESH_WAIT": "suspect", "GOBGP_OPERA_OWN": "out"},
             (*NATIVE, "GOBGP_OPERA_REFRESH_S", "GOBGP_OPERA_REFRESH_WAIT=suspect", "GOBGP_OPERA_OWN=out")),
+    "-so": (" with soft pruning, own paths out", "as -sp, and with tables per neighbor a neighbor's own paths out of its table",
+            {**BUILT, "GOBGP_OPERA_PRUNING": "soft", "GOBGP_OPERA_OWN": "out"}, (*NATIVE, "GOBGP_OPERA_OWN=out")),
     "-sp": (" with soft pruning", "soft pruning, native iBGP, AS_SET ordered canonically, confederation hops counted", {**BUILT, "GOBGP_OPERA_PRUNING": "soft"}, NATIVE),
     "-hp": (" with hard pruning", "hard pruning, native iBGP, AS_SET ordered canonically, confederation hops counted",
             {**BUILT, "GOBGP_OPERA_PRUNING": "hard"}, NATIVE),

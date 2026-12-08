@@ -925,7 +925,7 @@ def run(inst: dict, seeds: int = 100, per_neighbor: bool = False, guest: bool = 
 
 
 # The simulator's modes it plays only where named (obgpsim.Named): a prediction names them.
-NAMED = frozenset({"obgp-rs", "obgp-ro", "obgp-rs-pn", "obgp-ro-pn"})
+NAMED = frozenset({"obgp-rs", "obgp-ro", "obgp-so", "obgp-rs-pn", "obgp-ro-pn"})
 
 PREDICTION_SEEDS = 20  # orders of messages per prediction: enough to see a mode that rests only sometimes
 

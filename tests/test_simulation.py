@@ -266,7 +266,7 @@ def test_tables_per_neighbor_name_their_modes_as_the_lab_does(lab_files, monkeyp
     assert kept["findings"][0]["finding"]["mode"] == "obgp-rp-pn" and set(kept["findings"][0]["results"]) == {"bgp", "obgp-rp-pn"}
     played = simulation.trace(kept["id"], 0, "obgp-rp-pn")
     assert calls[-1][calls[-1].index("-trace") + 1] == "obgp-rp" and "-per-neighbor" in calls[-1] and played["mode"] == "obgp-rp-pn"
-    assert simulation.modes_label(["obgp-rp-pn", "obgp-sp-pn", "obgp-hp-pn", "obgp-np-pn", "obgp-paper"]) == "obgp-paper and every OBGP -pn mode"
+    assert simulation.modes_label(["obgp-rp-pn", "obgp-sp-pn", "obgp-hp-pn", "obgp-np-pn", "obgp-so-pn", "obgp-paper"]) == "obgp-paper and every OBGP -pn mode"
     assert simulation.modes_label(["bgp-pn", "obgp-rp", "obgp-sp", "obgp-hp", "obgp-np", "obgp-paper"]) == "bgp-pn and every OBGP mode with one table"
     simulation.trace(kept["id"], 0, "bgp-pn")  # NS-BGP is a mode of its own in the simulator
     assert calls[-1][calls[-1].index("-trace") + 1] == "bgp-pn" and "-per-neighbor" not in calls[-1]

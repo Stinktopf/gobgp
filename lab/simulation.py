@@ -22,7 +22,7 @@ FAMILIES = ("withdraw", "link-down", "gao-rexford", "partial-transit", "siblings
             "med-rr", "confed", "route-server", "route-leak")
 # BGP first, NS-BGP beside it, then OBGP with one table and with tables per neighbor.
 OBGP_ONE = ("obgp-rp", "obgp-sp", "obgp-hp", "obgp-np", "obgp-paper")
-OBGP_PN = ("obgp-rp-pn", "obgp-sp-pn", "obgp-hp-pn", "obgp-np-pn")
+OBGP_PN = ("obgp-rp-pn", "obgp-sp-pn", "obgp-hp-pn", "obgp-np-pn", "obgp-so-pn")
 MODES = ("bgp", "bgp-pn", *OBGP_ONE, *OBGP_PN)
 ROUTERS = (2, 3, 4, 5)  # every connected topology up to this many routers
 SEEDS = range(1, 21)    # orders of messages per network

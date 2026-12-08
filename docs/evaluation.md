@@ -19,6 +19,7 @@ One experiment per question.
 | Does it scale to 128 networks of the Internet's core? | [`internet-scale`](../experiments/internet-scale.yaml) |
 | Does it hold full tables? | [`internet-dfz`](../experiments/internet-dfz.yaml) |
 | Where does a router spend its CPU in each mode, and what limits the busiest one? | [`performance-scale`](../experiments/performance-scale.yaml) |
+| Does the fork cost more CPU and memory than upstream GoBGP? | [`upstream-compare`](../experiments/upstream-compare.yaml) |
 | Does the lab work? | [`lab-smoke`](../experiments/lab-smoke.yaml) |
 | Does it run every feature? | [`lab-features`](../experiments/lab-features.yaml) |
 | Does it measure right? | [`lab-calibration`](../experiments/lab-calibration.yaml) |

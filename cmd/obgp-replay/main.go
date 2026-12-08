@@ -440,12 +440,15 @@ func mapKeys[V any](m map[string]V) func(func(string) bool) {
 
 // Send sends the messages, from at on, by the schedule, base the recorded second at stands for.
 func (f *Feeder) Send(at time.Time, paced bool, base float64) {
-	times := schedule(f.Messages, paced, base)
+	f.mu.Lock()
+	msgs := f.Messages // /load refuses to replace them once scheduled
+	f.mu.Unlock()
+	times := schedule(msgs, paced, base)
 	time.Sleep(time.Until(at))
 	f.mu.Lock()
 	f.started = time.Now()
 	f.mu.Unlock()
-	for i, m := range f.Messages {
+	for i, m := range msgs {
 		if paced {
 			time.Sleep(time.Until(at.Add(times[i])))
 		}
@@ -459,7 +462,7 @@ func (f *Feeder) Send(at time.Time, paced bool, base float64) {
 		}
 		f.counts.Sent++
 		f.mu.Unlock()
-		err := f.writeLocked(m.data, paced || i == len(f.Messages)-1)
+		err := f.writeLocked(m.data, paced || i == len(msgs)-1)
 		f.wmu.Unlock()
 		if err != nil {
 			f.fail(fmt.Errorf("sending: %w", err))
@@ -527,8 +530,15 @@ func (f *Feeder) handler() http.Handler {
 			var msgs []message
 			if msgs, err = load(data, f.NextHop); err == nil {
 				f.mu.Lock()
-				f.Messages = msgs
+				scheduled := f.scheduled
+				if !scheduled {
+					f.Messages = msgs
+				}
 				f.mu.Unlock()
+				if scheduled {
+					http.Error(w, "started before, the messages stay", http.StatusConflict)
+					return
+				}
 			}
 		}
 		if err != nil {

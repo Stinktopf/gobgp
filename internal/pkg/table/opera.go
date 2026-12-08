@@ -2,6 +2,9 @@ package table
 
 import (
 	"cmp"
+	"errors"
+	"fmt"
+	"math"
 	"net/netip"
 	"os"
 	"slices"
@@ -43,7 +46,17 @@ const (
 )
 
 func (p Pruning) String() string {
-	return [...]string{"refresh", "soft", "hard", "off"}[p]
+	switch p {
+	case PruneRefresh:
+		return "refresh"
+	case PruneSoft:
+		return "soft"
+	case PruneHard:
+		return "hard"
+	case PruneOff:
+		return "off"
+	}
+	return fmt.Sprintf("Pruning(%d)", p)
 }
 
 // OperaOptions are the settings of OBGP. They apply to the whole process.
@@ -55,10 +68,10 @@ type OperaOptions struct {
 	Pruning Pruning
 	// RefreshInterval is the least time between two route refreshes the
 	// router asks of one neighbor under PruneRefresh: the waiting paths of
-	// all prefixes go into one. GOBGP_OPERA_REFRESH_S, zero for 1 s.
+	// all prefixes go into one. GOBGP_OPERA_REFRESH_S, zero or unset for 1 s.
 	RefreshInterval time.Duration
-	// RefreshDelay is how long the first route refresh to a neighbor waits,
-	// so that withdrawals elsewhere reach the neighbor before it answers.
+	// RefreshDelay is how long every route refresh to a neighbor waits at
+	// least, so that withdrawals elsewhere reach the neighbor before it answers.
 	// GOBGP_OPERA_REFRESH_DELAY_S, zero to ask at once.
 	RefreshDelay time.Duration
 	// ReceivedSetOrder compares the members of an AS_SET in the order
@@ -116,7 +129,7 @@ func init() {
 }
 
 // InitOperaFromEnv reads the OBGP settings: GOBGP_OPERA_ENABLED enables OBGP
-// if it is "1" or "true". GOBGP_OPERA_PRUNING is "refresh" (also empty), "soft",
+// if it is "1" or "true". GOBGP_OPERA_PRUNING is "refresh", "soft",
 // "hard" (also "true" or "1"), or "off" (also
 // "false" or "0"). GOBGP_OPERA_AS_SET
 // "received" orders AS_SET members as received. GOBGP_OPERA_IBGP "filter"
@@ -127,40 +140,86 @@ func init() {
 // GOBGP_OPERA_ENHANCED_REFRESH "off" offers no Enhanced Route Refresh (PlainRefresh).
 // GOBGP_OPERA_OWN "out" keeps a neighbor's own paths out of its table (OwnPathsOut).
 // GOBGP_OPERA_REFRESH_WAIT "suspect" waits only for paths that may be stale (SelectiveRefresh).
-func InitOperaFromEnv() OperaOptions {
-	enabled := strings.ToLower(os.Getenv("GOBGP_OPERA_ENABLED"))
-	o := OperaOptions{
-		Enabled:           enabled == "1" || enabled == "true",
-		ReceivedSetOrder:  strings.ToLower(os.Getenv("GOBGP_OPERA_AS_SET")) == "received",
-		FilterIBGP:        strings.ToLower(os.Getenv("GOBGP_OPERA_IBGP")) == "filter",
-		IgnoreConfedHops:  strings.ToLower(os.Getenv("GOBGP_OPERA_CONFED")) == "ignore",
-		RouteServerAdmits: strings.ToLower(os.Getenv("GOBGP_OPERA_RS")) == "admit",
-		PerNeighbor:       strings.ToLower(os.Getenv("GOBGP_OPERA_EXPORT")) == "neighbor",
-		OwnPathsOut:       strings.ToLower(os.Getenv("GOBGP_OPERA_OWN")) == "out",
-		SelectiveRefresh:  strings.ToLower(os.Getenv("GOBGP_OPERA_REFRESH_WAIT")) == "suspect",
+// GOBGP_OPERA_REFRESH_S and GOBGP_OPERA_REFRESH_DELAY_S are seconds from 0 to
+// operaMaxSeconds. A variable unset or empty keeps its default, case is
+// ignored. Any other value is an error that names the variable and the
+// values it accepts, so that a typo cannot run another mode. On an error the
+// settings stay unchanged.
+func InitOperaFromEnv() (OperaOptions, error) {
+	var errs []error
+	flag := func(name, value string, off, on []string) bool {
+		b, err := operaFlag(name, value, off, on)
+		errs = append(errs, err)
+		return b
 	}
-	switch strings.ToLower(os.Getenv("GOBGP_OPERA_PRUNING")) {
+	seconds := func(name, value string) time.Duration {
+		d, err := operaSeconds(name, value)
+		errs = append(errs, err)
+		return d
+	}
+	o := OperaOptions{
+		Enabled:           flag("GOBGP_OPERA_ENABLED", os.Getenv("GOBGP_OPERA_ENABLED"), []string{"false", "0"}, []string{"true", "1"}),
+		ReceivedSetOrder:  flag("GOBGP_OPERA_AS_SET", os.Getenv("GOBGP_OPERA_AS_SET"), []string{"canonical"}, []string{"received"}),
+		FilterIBGP:        flag("GOBGP_OPERA_IBGP", os.Getenv("GOBGP_OPERA_IBGP"), []string{"native"}, []string{"filter"}),
+		IgnoreConfedHops:  flag("GOBGP_OPERA_CONFED", os.Getenv("GOBGP_OPERA_CONFED"), []string{"count"}, []string{"ignore"}),
+		RouteServerAdmits: flag("GOBGP_OPERA_RS", os.Getenv("GOBGP_OPERA_RS"), []string{"transparent"}, []string{"admit"}),
+		PerNeighbor:       flag("GOBGP_OPERA_EXPORT", os.Getenv("GOBGP_OPERA_EXPORT"), []string{"one"}, []string{"neighbor"}),
+		OwnPathsOut:       flag("GOBGP_OPERA_OWN", os.Getenv("GOBGP_OPERA_OWN"), []string{"in"}, []string{"out"}),
+		SelectiveRefresh:  flag("GOBGP_OPERA_REFRESH_WAIT", os.Getenv("GOBGP_OPERA_REFRESH_WAIT"), []string{"all"}, []string{"suspect"}),
+		PlainRefresh:      flag("GOBGP_OPERA_ENHANCED_REFRESH", os.Getenv("GOBGP_OPERA_ENHANCED_REFRESH"), []string{"on", "true", "1"}, []string{"off", "false", "0"}),
+		RefreshInterval:   seconds("GOBGP_OPERA_REFRESH_S", os.Getenv("GOBGP_OPERA_REFRESH_S")),
+		RefreshDelay:      seconds("GOBGP_OPERA_REFRESH_DELAY_S", os.Getenv("GOBGP_OPERA_REFRESH_DELAY_S")),
+	}
+	switch v := os.Getenv("GOBGP_OPERA_PRUNING"); strings.ToLower(v) {
+	case "", "refresh":
+		o.Pruning = PruneRefresh
+	case "soft":
+		o.Pruning = PruneSoft
 	case "hard", "true", "1":
 		o.Pruning = PruneHard
 	case "off", "false", "0":
 		o.Pruning = PruneOff
-	case "soft":
-		o.Pruning = PruneSoft
-	case "refresh":
-		o.Pruning = PruneRefresh
+	default:
+		errs = append(errs, operaInvalid("GOBGP_OPERA_PRUNING", v, "refresh, soft, hard, true, 1, off, false, 0"))
 	}
-	if s, err := strconv.ParseFloat(os.Getenv("GOBGP_OPERA_REFRESH_S"), 64); err == nil && s >= 0 {
-		o.RefreshInterval = time.Duration(s * float64(time.Second))
-	}
-	if s, err := strconv.ParseFloat(os.Getenv("GOBGP_OPERA_REFRESH_DELAY_S"), 64); err == nil && s >= 0 {
-		o.RefreshDelay = time.Duration(s * float64(time.Second))
-	}
-	switch strings.ToLower(os.Getenv("GOBGP_OPERA_ENHANCED_REFRESH")) {
-	case "off", "false", "0":
-		o.PlainRefresh = true
+	if err := errors.Join(errs...); err != nil {
+		return OperaOptions{}, err
 	}
 	SetOperaOptions(o)
-	return o
+	return o, nil
+}
+
+// operaMaxSeconds bounds GOBGP_OPERA_REFRESH_S and GOBGP_OPERA_REFRESH_DELAY_S.
+const operaMaxSeconds = 3600
+
+func operaInvalid(name, value, accepted string) error {
+	return fmt.Errorf("%s=%q is not valid: accepted are %s, or unset", name, value, accepted)
+}
+
+// operaFlag reads a setting of two states, case ignored: a value in on is
+// true, in off or empty false, any other an error.
+func operaFlag(name, value string, off, on []string) (bool, error) {
+	v := strings.ToLower(value)
+	switch {
+	case v == "" || slices.Contains(off, v):
+		return false, nil
+	case slices.Contains(on, v):
+		return true, nil
+	}
+	return false, operaInvalid(name, value, strings.Join(slices.Concat(off, on), ", "))
+}
+
+// operaSeconds reads a time in seconds: empty is 0, else a finite number
+// from 0 to operaMaxSeconds.
+func operaSeconds(name, value string) (time.Duration, error) {
+	if value == "" {
+		return 0, nil
+	}
+	s, err := strconv.ParseFloat(value, 64)
+	if err != nil || math.IsNaN(s) || s < 0 || s > operaMaxSeconds {
+		return 0, operaInvalid(name, value, fmt.Sprintf("seconds from 0 to %d", operaMaxSeconds))
+	}
+	return time.Duration(s * float64(time.Second)), nil
 }
 
 // SetOperaOptions replaces the OBGP settings.
@@ -243,7 +302,8 @@ func (dest *Destination) OperaRedundant(p *Path) bool {
 	}
 	k := operaKey(p)
 	aside := func(d *Destination) bool {
-		return slices.ContainsFunc(slices.Concat(d.operaSuppressed(), d.operaPruned()), func(q *Path) bool { return operaKey(q) == k })
+		same := func(q *Path) bool { return operaKey(q) == k }
+		return slices.ContainsFunc(d.operaSuppressed(), same) || slices.ContainsFunc(d.operaPruned(), same)
 	}
 	if aside(dest) || slices.ContainsFunc(dest.operaViewList(), func(v *operaView) bool { return aside(v.dest) }) {
 		return false
@@ -469,12 +529,6 @@ func asFactsOf(segments []bgp.AsPathParamInterface) asFacts {
 		}
 	}
 	return f
-}
-
-// compareAsLists is slices.Compare(a.GetAsList(), b.GetAsList()) without
-// making the lists: it runs over the segments of both AS paths.
-func compareAsLists(a, b *Path) int {
-	return compareAsSegments(asSegments(a), asSegments(b))
 }
 
 func compareAsSegments(a, b []bgp.AsPathParamInterface) int {

@@ -24,6 +24,7 @@ import (
 	"log/slog"
 	"net"
 	"net/netip"
+	"os"
 	"slices"
 	"strconv"
 	"sync"
@@ -198,13 +199,18 @@ func NewBgpServer(opt ...ServerOption) *BgpServer {
 		}()
 	}
 
-	if o := table.InitOperaFromEnv(); o.Enabled {
-		logger.Info("OBGP path selection enabled", slog.String("Topic", "Table"), slog.String("Pruning", o.Pruning.String()),
-			slog.Bool("ReceivedSetOrder", o.ReceivedSetOrder), slog.Bool("PerNeighbor", o.PerNeighbor),
-			slog.Bool("EnhancedRefresh", !o.PlainRefresh))
-	} else if o.PerNeighbor {
-		logger.Info("NS-BGP: a BGP table per eBGP neighbor", slog.String("Topic", "Table"))
+	o, err := table.InitOperaFromEnv()
+	if err != nil { // a typo must not run another mode
+		logger.Error("invalid OBGP settings", slog.String("Topic", "Table"), slog.String("Error", err.Error()))
+		os.Exit(1)
 	}
+	logger.Info("OBGP settings", slog.String("Topic", "Table"), slog.Bool("Enabled", o.Enabled),
+		slog.String("Pruning", o.Pruning.String()), slog.Duration("RefreshInterval", operaRefreshInterval(o.RefreshInterval)),
+		slog.Duration("RefreshDelay", o.RefreshDelay), slog.Bool("ReceivedSetOrder", o.ReceivedSetOrder),
+		slog.Bool("IgnoreConfedHops", o.IgnoreConfedHops), slog.Bool("FilterIBGP", o.FilterIBGP),
+		slog.Bool("RouteServerAdmits", o.RouteServerAdmits), slog.Bool("PerNeighbor", o.PerNeighbor),
+		slog.Bool("EnhancedRefresh", !o.PlainRefresh), slog.Bool("OwnPathsOut", o.OwnPathsOut),
+		slog.Bool("SelectiveRefresh", o.SelectiveRefresh))
 	capable := s.operaRefreshCapable // which neighbors refresh pruning may ask, on the server's loop
 	table.OperaRefreshCapable.Store(&capable)
 

@@ -632,17 +632,125 @@ func TestOperaOptionsFromEnv(t *testing.T) {
 	for _, tt := range tests {
 		t.Setenv("GOBGP_OPERA_ENABLED", tt.enabled)
 		t.Setenv("GOBGP_OPERA_PRUNING", tt.pruning)
-		assert.Equal(t, tt.want, InitOperaFromEnv())
+		assert.Equal(t, tt.want, operaFromEnv(t))
 		assert.Equal(t, tt.want, GetOperaOptions())
 	}
 	t.Setenv("GOBGP_OPERA_REFRESH_S", "2")
 	t.Setenv("GOBGP_OPERA_REFRESH_DELAY_S", "0.5")
-	o := InitOperaFromEnv()
+	o := operaFromEnv(t)
 	assert.Equal(t, 2*time.Second, o.RefreshInterval)
 	assert.Equal(t, 500*time.Millisecond, o.RefreshDelay)
 	assert.False(t, o.PlainRefresh)
 	t.Setenv("GOBGP_OPERA_ENHANCED_REFRESH", "off")
-	assert.True(t, InitOperaFromEnv().PlainRefresh)
+	assert.True(t, operaFromEnv(t).PlainRefresh)
+}
+
+func operaFromEnv(t *testing.T) OperaOptions {
+	t.Helper()
+	o, err := InitOperaFromEnv()
+	require.NoError(t, err)
+	return o
+}
+
+// operaClearEnv unsets every setting for the test, so that each starts
+// from the defaults.
+func operaClearEnv(t *testing.T) {
+	t.Helper()
+	for _, name := range []string{"ENABLED", "PRUNING", "AS_SET", "IBGP", "CONFED", "RS", "EXPORT", "ENHANCED_REFRESH",
+		"OWN", "REFRESH_WAIT", "REFRESH_S", "REFRESH_DELAY_S"} {
+		t.Setenv("GOBGP_OPERA_"+name, "")
+	}
+}
+
+// Every value the lab sends and docs/router.md names is accepted, each
+// default named as unset.
+func TestOperaOptionsFromEnvAcceptsEveryNamedValue(t *testing.T) {
+	withOperaOptions(t, GetOperaOptions())
+	tests := []struct {
+		name, value string
+		want        OperaOptions
+	}{
+		{"ENABLED", "true", OperaOptions{Enabled: true}},
+		{"ENABLED", "false", OperaOptions{}},
+		{"PRUNING", "refresh", OperaOptions{}},
+		{"IBGP", "native", OperaOptions{}},
+		{"IBGP", "filter", OperaOptions{FilterIBGP: true}},
+		{"AS_SET", "canonical", OperaOptions{}},
+		{"AS_SET", "received", OperaOptions{ReceivedSetOrder: true}},
+		{"CONFED", "count", OperaOptions{}},
+		{"CONFED", "ignore", OperaOptions{IgnoreConfedHops: true}},
+		{"RS", "transparent", OperaOptions{}},
+		{"RS", "admit", OperaOptions{RouteServerAdmits: true}},
+		{"EXPORT", "one", OperaOptions{}},
+		{"EXPORT", "neighbor", OperaOptions{PerNeighbor: true}},
+		{"ENHANCED_REFRESH", "on", OperaOptions{}},
+		{"ENHANCED_REFRESH", "off", OperaOptions{PlainRefresh: true}},
+		{"ENHANCED_REFRESH", "false", OperaOptions{PlainRefresh: true}},
+		{"OWN", "in", OperaOptions{}},
+		{"OWN", "out", OperaOptions{OwnPathsOut: true}},
+		{"REFRESH_WAIT", "all", OperaOptions{}},
+		{"REFRESH_WAIT", "suspect", OperaOptions{SelectiveRefresh: true}},
+		{"REFRESH_WAIT", "Suspect", OperaOptions{SelectiveRefresh: true}},
+		{"REFRESH_S", "0", OperaOptions{}},
+		{"REFRESH_S", "600", OperaOptions{RefreshInterval: 600 * time.Second}},
+		{"REFRESH_S", "3600", OperaOptions{RefreshInterval: time.Hour}},
+		{"REFRESH_DELAY_S", "0.25", OperaOptions{RefreshDelay: 250 * time.Millisecond}},
+		{"REFRESH_DELAY_S", "1e2", OperaOptions{RefreshDelay: 100 * time.Second}},
+	}
+	for _, tt := range tests {
+		operaClearEnv(t)
+		t.Setenv("GOBGP_OPERA_"+tt.name, tt.value)
+		assert.Equal(t, tt.want, operaFromEnv(t), "%s=%s", tt.name, tt.value)
+	}
+}
+
+// A typo or a value out of range stops the start: it names the variable and
+// leaves the settings as they were.
+func TestOperaOptionsFromEnvRejectsOtherValues(t *testing.T) {
+	withOperaOptions(t, OperaOptions{Enabled: true, Pruning: PruneSoft})
+	tests := []struct{ name, value, accepted string }{
+		{"ENABLED", "on", "false, 0, true, 1"},
+		{"ENABLED", "yes", "false, 0, true, 1"},
+		{"PRUNING", "har", "refresh, soft, hard, true, 1, off, false, 0"},
+		{"IBGP", "filtered", "native, filter"},
+		{"AS_SET", "recieved", "canonical, received"},
+		{"CONFED", "ignored", "count, ignore"},
+		{"RS", "admits", "transparent, admit"},
+		{"EXPORT", "neighbour", "one, neighbor"},
+		{"ENHANCED_REFRESH", "no", "on, true, 1, off, false, 0"},
+		{"OWN", "outside", "in, out"},
+		{"REFRESH_WAIT", "suspects", "all, suspect"},
+		{"REFRESH_S", "one", "seconds from 0 to 3600"},
+		{"REFRESH_S", "-1", "seconds from 0 to 3600"},
+		{"REFRESH_S", "3600.5", "seconds from 0 to 3600"},
+		{"REFRESH_S", "1e300", "seconds from 0 to 3600"},
+		{"REFRESH_S", "1e400", "seconds from 0 to 3600"},
+		{"REFRESH_DELAY_S", "Inf", "seconds from 0 to 3600"},
+		{"REFRESH_DELAY_S", "-Inf", "seconds from 0 to 3600"},
+		{"REFRESH_DELAY_S", "NaN", "seconds from 0 to 3600"},
+		{"REFRESH_DELAY_S", " 1", "seconds from 0 to 3600"},
+	}
+	for _, tt := range tests {
+		operaClearEnv(t)
+		t.Setenv("GOBGP_OPERA_"+tt.name, tt.value)
+		_, err := InitOperaFromEnv()
+		require.Error(t, err, "%s=%s", tt.name, tt.value)
+		assert.Equal(t, fmt.Sprintf("GOBGP_OPERA_%s=%q is not valid: accepted are %s, or unset", tt.name, tt.value, tt.accepted), err.Error())
+		assert.Equal(t, OperaOptions{Enabled: true, Pruning: PruneSoft}, GetOperaOptions())
+	}
+	// Every wrong variable at once.
+	operaClearEnv(t)
+	t.Setenv("GOBGP_OPERA_ENABLED", "on")
+	t.Setenv("GOBGP_OPERA_PRUNING", "har")
+	_, err := InitOperaFromEnv()
+	require.ErrorContains(t, err, "GOBGP_OPERA_ENABLED")
+	require.ErrorContains(t, err, "GOBGP_OPERA_PRUNING")
+}
+
+func TestPruningStringOutOfRange(t *testing.T) {
+	assert.Equal(t, []string{"refresh", "soft", "hard", "off"},
+		[]string{PruneRefresh.String(), PruneSoft.String(), PruneHard.String(), PruneOff.String()})
+	assert.Equal(t, "Pruning(7)", Pruning(7).String())
 }
 
 func TestOperaNoPruningKeepsSupersets(t *testing.T) {
@@ -724,11 +832,11 @@ func TestOperaReceivedSetOrderFromEnv(t *testing.T) {
 	t.Setenv("GOBGP_OPERA_ENABLED", "true")
 	t.Setenv("GOBGP_OPERA_PRUNING", "")
 	t.Setenv("GOBGP_OPERA_AS_SET", "received")
-	assert.Equal(t, OperaOptions{Enabled: true, ReceivedSetOrder: true}, InitOperaFromEnv())
+	assert.Equal(t, OperaOptions{Enabled: true, ReceivedSetOrder: true}, operaFromEnv(t))
 	t.Setenv("GOBGP_OPERA_AS_SET", "canonical") // the default, as before named
-	assert.Equal(t, OperaOptions{Enabled: true}, InitOperaFromEnv())
+	assert.Equal(t, OperaOptions{Enabled: true}, operaFromEnv(t))
 	t.Setenv("GOBGP_OPERA_IBGP", "filter")
-	assert.Equal(t, OperaOptions{Enabled: true, FilterIBGP: true}, InitOperaFromEnv())
+	assert.Equal(t, OperaOptions{Enabled: true, FilterIBGP: true}, operaFromEnv(t))
 }
 
 // A filter of AS 1 towards this router only: AS 1 withdraws here, but the
@@ -1083,6 +1191,12 @@ func TestCompareAsListsIsTheOrderOfGetAsList(t *testing.T) {
 		a, b := path(), path()
 		require.Equal(t, slices.Compare(a.GetAsList(), b.GetAsList()), compareAsLists(a, b), "%v %v", a.GetAsList(), b.GetAsList())
 	}
+}
+
+// compareAsLists is slices.Compare(a.GetAsList(), b.GetAsList()) without
+// making the lists: it runs over the segments of both AS paths.
+func compareAsLists(a, b *Path) int {
+	return compareAsSegments(asSegments(a), asSegments(b))
 }
 
 // compareOperaPath walks each AS path once and orders as the order it

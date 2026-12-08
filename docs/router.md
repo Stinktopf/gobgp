@@ -15,8 +15,8 @@ Configuration and CLI are [GoBGP's](sources/getting-started.md). The code is in
 | Variable | Sets | Default | Other | The paper's |
 |---|---|---|---|---|
 | `GOBGP_OPERA_PRUNING` | how pruned paths come back | `refresh` | `soft`, `hard`, `off` | `hard` |
-| `GOBGP_OPERA_REFRESH_S` | seconds between refreshes to one neighbor | `1` | | |
-| `GOBGP_OPERA_REFRESH_DELAY_S` | seconds each refresh request waits at least | `0` | | |
+| `GOBGP_OPERA_REFRESH_S` | seconds between refreshes to one neighbor, `0` for `1` | `1` | up to `3600` | |
+| `GOBGP_OPERA_REFRESH_DELAY_S` | seconds each refresh request waits at least | `0` | up to `3600` | |
 | `GOBGP_OPERA_IBGP` | how iBGP paths are admitted | `native` | `filter` | `filter` |
 | `GOBGP_OPERA_AS_SET` | the order inside an `AS_SET` | `canonical` | `received` | `received` |
 | `GOBGP_OPERA_CONFED` | confederation hops in the order | `count` | `ignore` | `ignore` |
@@ -25,6 +25,9 @@ Configuration and CLI are [GoBGP's](sources/getting-started.md). The code is in
 | `GOBGP_OPERA_ENHANCED_REFRESH` | Enhanced Route Refresh (RFC 7313) offered | `on` | `off` | `off` |
 | `GOBGP_OPERA_OWN` | a neighbor's own paths and those through its AS in its table per neighbor | `in` | `out` | |
 | `GOBGP_OPERA_REFRESH_WAIT` | which set-aside paths wait for a route refresh under refresh pruning | `all` | `suspect` | |
+
+A variable unset or empty keeps its default. A value it does not accept stops gobgpd with an error that names the variable and
+the values it accepts. At start gobgpd logs every setting in effect in one line.
 
 ## Modes
 

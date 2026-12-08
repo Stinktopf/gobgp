@@ -93,24 +93,42 @@ func (s *BgpServer) operaScheduleRefresh(addr netip.Addr, later bool) {
 		return
 	}
 	r.armed[addr] = true // the first of this interval: send them all when it ends
+	// Once the server stops, the timer gives up instead of blocking forever.
+	var stopped <-chan struct{}
+	if s.runningCtx != nil {
+		stopped = s.runningCtx.Done()
+	}
 	time.AfterFunc(max(wait, 0), func() {
-		_ = s.mgmtOperation(func() error {
-			r.mu.Lock()
-			defer r.mu.Unlock()
-			delete(r.armed, addr)
-			s.operaSendRefresh(addr)
-			return nil
-		}, false)
+		op := &mgmtOp{
+			f: func() error {
+				r.mu.Lock()
+				defer r.mu.Unlock()
+				delete(r.armed, addr)
+				s.operaSendRefresh(addr)
+				return nil
+			},
+			errCh:     make(chan error, 1), // nobody reads it
+			timestamp: time.Now(),
+		}
+		select {
+		case s.mgmtCh <- op:
+		case <-stopped:
+		}
 	})
 }
 
 // operaRefreshWait is how long a refresh to a neighbor last asked at last
 // waits: until the interval has passed, and at least the delay.
 func operaRefreshWait(last, now time.Time, interval, delay time.Duration) time.Duration {
+	return max(last.Add(operaRefreshInterval(interval)).Sub(now), delay)
+}
+
+// operaRefreshInterval is the interval in effect: 1 s for zero.
+func operaRefreshInterval(interval time.Duration) time.Duration {
 	if interval == 0 {
-		interval = time.Second
+		return time.Second
 	}
-	return max(last.Add(interval).Sub(now), delay)
+	return interval
 }
 
 // operaSendRefresh sends the pending refreshes of a neighbor that are not

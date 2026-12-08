@@ -391,6 +391,24 @@ def test_routes_lost_on_the_way_count_a_router_without_a_route_that_holds_one_at
     assert lost == {"lost_pair_s": 0.5, "lost_max": 1, "lost_routers_max": 1, "lost_longest_s": 0.5}
 
 
+def test_a_router_that_comes_back_loses_no_route_while_it_fills_again():
+    routers = {r: {"asn": n, "neighbors": []} for n, r in enumerate(("o", "a", "b"), 64600)}
+    dataset = type("D", (), {"topology": lambda self, name: {"routers": routers}})()
+    p = "10.0.0.0/24"
+    # b stops at 2 s and is up at 3 s, tells an empty table at 3.5 s and learns p at 5 s: a cold start, no loss.
+    own = {"o": [{"t": 0.5, "hops": f"* {p}=."}], "a": [{"t": 1.0, "hops": f"* {p}=o|"}],
+           "b": [{"t": 1.0, "hops": f"* {p}=o|"}, {"t": 3.5, "hops": "~"}, {"t": 5.0, "hops": f"* {p}=o|"}]}
+    run = {"events": [{"name": "down", "mode": "session", "routers": ["b"], "t": 2.0}, {"name": "up", "routers": ["b"], "t": 3.0}]}
+    lost: dict = {}
+    analysis.loops_on_the_way(dataset, RunKey("t", "v", "s", 1), run, own, 0.0, 10.0, lost=lost)
+    assert lost["lost_pair_s"] == 0.0
+    # Lost again after it held p: counted, 1 s.
+    own["b"] += [{"t": 6.0, "hops": f"{p}=-"}, {"t": 7.0, "hops": f"{p}=o|"}]
+    lost = {}
+    analysis.loops_on_the_way(dataset, RunKey("t", "v", "s", 1), run, own, 0.0, 10.0, lost=lost)
+    assert lost["lost_pair_s"] == 1.0
+
+
 def test_loops_and_holes_beyond_the_resolution_leave_out_shorter_ones():
     routers = {r: {"asn": n, "neighbors": []} for n, r in enumerate(("o", "a", "b"), 64600)}
     dataset = type("D", (), {"topology": lambda self, name: {"routers": routers}})()

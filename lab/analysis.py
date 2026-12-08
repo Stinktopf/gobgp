@@ -68,9 +68,10 @@ loops_beyond_s  seconds in which packets to some prefix looped, counting only
                 intervals: the routers read their next hops one after another,
                 shorter ones may be no more than that
 holes_beyond_s  the same for black holes
-lost_pair_s     router-prefix-seconds without a route, for pairs that hold
-                one at the end, so a path existed: the router's own packets
-                drop there, which holes_s does not count
+lost_pair_s     router-prefix-seconds without a route, for pairs that held one
+                since their router last started and hold one at the end, so a
+                path existed: the router's own packets drop there, which
+                holes_s does not count
 lost_max        the most such pairs at once
 lost_routers_max the most routers with such a pair at once
 lost_longest_s  the longest time one pair was without a route
@@ -143,7 +144,7 @@ from . import profile
 from .config import write_atomic
 from .results import COUNTERS, Dataset, RunKey
 
-VERSION = 53  # of the metrics: a change recomputes the cached summaries
+VERSION = 54  # of the metrics: a change recomputes the cached summaries
 METRICS = ["convergence_s", "settle_s", "settle_end_s", "hold_churn", "oscillates", "rest_s", "unreached", "stale_end", "loops_end", "holes_end", "loops_s", "loops_max", "holes_s", "holes_max", "loops_beyond_s", "holes_beyond_s", "lost_pair_s", "lost_max", "lost_routers_max", "lost_longest_s", "flaps", "sessions_down_end", "flaps_unplanned", "down_unplanned", "hops_sampled",
            "blocked_s", "blocked_max", "known_mean", "sample_hz", "sample_hz_min", "host_cpu_max", "host_others_spread", "host_others_mean", "adj_in_mean", "rib_mean", "rib_max", "suppressed_mean",
            "selected_mean", "path_len_avg", "rss_mean", "heap_mean", "objects_mean", "cpu_s_mean", "updates_prefix_max", "prefixes_update",
@@ -443,6 +444,7 @@ def loops_on_the_way(dataset: Dataset, key: RunKey, run: dict, own: dict, start:
     lost_since: dict[tuple[str, str], float] = {}
     lost_spans: list[tuple[float, float, str, str]] = []
     lost_at_end: set = set()
+    had: set = set()  # pairs that held a route since their router last started: a cold start loses nothing
     for k, (t, what, detail) in enumerate(happenings):
         if what == "hops":
             router, value = detail
@@ -466,6 +468,8 @@ def loops_on_the_way(dataset: Dataset, key: RunKey, run: dict, own: dict, start:
             costs[link] = cost
             routers, everything = forwarding.with_igp(topology, costs), True
         else:
+            for r in (detail - off) | (off - detail):
+                had = {pair for pair in had if pair[0] != r}
             for r in detail - off:
                 kept[r], current[r] = current.get(r, {}), {}
             for r in off - detail:
@@ -486,7 +490,10 @@ def loops_on_the_way(dataset: Dataset, key: RunKey, run: dict, own: dict, start:
             for prefix in changed:
                 for r in topology:
                     pair = (r, prefix)
-                    none = r in current and r not in unknown and r not in off and not holds(current[r].get(prefix))
+                    known = r in current and r not in unknown and r not in off
+                    if known and holds(current[r].get(prefix)):
+                        had.add(pair)
+                    none = known and pair in had and not holds(current[r].get(prefix))
                     if none and pair not in lost_since:
                         lost_since[pair] = t
                     elif not none and pair in lost_since:
@@ -528,7 +535,8 @@ def holds(hop) -> bool:
 
 def lost_on_the_way(spans: list, at_end: set, start: float, end: float) -> dict:
     """Routes lost on the way: router, prefix pairs without a route between
-    start and end that hold one at the end, so a path existed. Pairs without
+    start and end that held one before, since their router last started, and
+    hold one at the end, so a path existed. Pairs without
     a route at the end count in unreached instead. lost_pair_s integrates
     them in router-prefix-seconds, lost_max is the most at once,
     lost_routers_max the most routers with one at once, lost_longest_s the

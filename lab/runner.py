@@ -531,6 +531,8 @@ def run(dataset: Dataset, stop: threading.Event) -> None:
                 # The run is an error, the result goes on, and the spool stays for a look at the samples.
                 log.warning("%s: its samples could not be written, they stay in the spool: %s", key, e)
                 result = {**result, "status": "error", "message": f"its samples could not be written: {e}"}
+                if hasattr(samples, "close"):  # its spool files, read half way
+                    samples.close()
                 dataset.write_run(key, result, [])
             else:
                 for spool in (dataset.path / key.path).glob(".samples-*"):  # also of attempts that failed
@@ -702,6 +704,7 @@ class Run:
                 self.sampler.stop()
             except LabError:
                 pass  # the first problem is the one to report, e.g. a Stop
+            self.sampler.close()
             if guard.lost.is_set():
                 raise HostLimit(f"{self.key}: {guard.why}") from None
             raise
@@ -859,10 +862,11 @@ class Run:
             reached = chunks[-1]["t"] + chunks[-1]["seconds"] >= self.profile_end - 1.0
             self.profiles.append({"router": router, "chunks": chunks, "end": round(self.profile_end, 1),
                                   "complete": bool(self.profile_rested and reached)})
+            log.info("%s: kept %d CPU profiles of %s", self.key, len(chunks), router)
         for router in sorted(set(self.profiled) - {p["router"] for p in self.profiles}):
             # A router that gave no profile: the run's profiles are incomplete, else its part would be missing silently.
             self.profiles.append({"router": router, "chunks": [], "complete": False})
-            log.info("%s: kept %d CPU profiles of %s", self.key, len(chunks), router)
+            log.info("%s: no CPU profile of %s", self.key, router)
 
     # The step engine
 
@@ -1696,8 +1700,12 @@ class Sampler(threading.Thread):
             for row in heapq.merge(*readers, key=lambda r: (float(r[0]), r[1])):
                 yield dict(zip(SAMPLE_FIELDS, row))
         finally:
-            for f in self.files.values():
-                f.close()
+            self.close()
+
+    def close(self) -> None:
+        """Closes the spool files, also of a run that ended before its rows were read. Again does nothing."""
+        for f in self.files.values():
+            f.close()
 
     @property
     def failed(self) -> int:

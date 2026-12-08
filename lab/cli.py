@@ -212,13 +212,23 @@ def _run(dataset: Dataset) -> int:
     stop = cluster.STOP  # also ends a long build or cluster start
     for sig in (signal.SIGINT, signal.SIGTERM):
         signal.signal(sig, lambda *_: stop.set())
-    notify.result_started(dataset)
     try:
+        _tell(notify.result_started, dataset)
         runner.run(dataset, stop)
     finally:
-        notify.result_ended(dataset)
-        claim.close()
+        try:
+            _tell(notify.result_ended, dataset)
+        finally:
+            claim.close()
     return 0
+
+
+def _tell(notification, dataset: Dataset) -> None:
+    """A notification, which never stops a result nor hides how it ended."""
+    try:
+        notification(dataset)
+    except Exception:  # noqa: BLE001
+        log.exception("%s: no notification", dataset.name)
 
 
 def _verdict(dataset: Dataset) -> str:

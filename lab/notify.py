@@ -103,7 +103,9 @@ def test(settings: dict | None = None) -> list[str]:
 
 def result_started(dataset) -> None:
     """Tells that a result started or resumed: its runs, when it ends, and
-    when the queue behind it does."""
+    when the queue behind it does. Without a webhook nothing is estimated."""
+    if not load().get("discord"):
+        return
     from . import estimate
 
     s = dataset.status
@@ -199,6 +201,8 @@ def watchdog_all_clear(reason: str) -> None:
 def result_ended(dataset) -> None:
     """Tells how a result ended, unless it is still queued or running: its
     runs and how they ended, what went wrong, and what the queue does next."""
+    if not load().get("discord"):
+        return
     s = dataset.status
     state = s.get("state")
     if state not in COLORS:
@@ -270,6 +274,8 @@ def _properties(dataset) -> str | None:
 
 def search_ended(entry: dict) -> None:
     """Tells how a search of the simulator ended: its problems and how many contradict the proof."""
+    if not load().get("discord"):
+        return
     from . import simulation
 
     state = entry.get("state")

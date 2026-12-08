@@ -797,6 +797,9 @@ def test_the_routers_go_away_before_the_run_is_written(lab_files, monkeypatch, l
         def stop(self):
             order.append("sampler stopped")
 
+        def close(self):
+            pass
+
         def now(self):
             return 1.0
 
@@ -942,6 +945,10 @@ def test_a_router_that_samples_rarely_at_rest_does_not_hide_the_rest():
     sampler.fetch()
     assert sampler.last_t == 30.0 and sampler.quiet_since == 0.0  # every second a tick, none a change
     sampler.pool.shutdown()
+    # A run that ends before its rows are read closes the spool files all the same, once or twice.
+    sampler.close()
+    sampler.close()
+    assert all(f.closed for f in sampler.files.values())
 
 
 def test_the_final_check_waits_for_a_busy_router_and_asks_it_again(lab_files):
@@ -1047,6 +1054,18 @@ def test_a_profiled_router_that_gave_no_profile_makes_the_profiles_incomplete(la
     run.stop_cpu(True)
     run.keep_cpu()
     assert {p["router"]: p["complete"] for p in run.profiles} == {first: True, second: False}
+
+
+def test_profiles_are_kept_also_when_no_router_gave_one(lab_files, tmp_path):
+    run = engine(lab_files)
+    first, second = profiling(run, routers=2)
+    run.spool = tmp_path
+    run.profile_cpu()
+    run.routers.get = lambda router, path, timeout=2: {"chunks": []}
+    run.sampler.t = 2.0
+    run.stop_cpu(True)
+    run.keep_cpu()  # failed before: the log line read the chunks of a router that had none
+    assert {p["router"]: p["complete"] for p in run.profiles} == {first: False, second: False}
 
 
 def test_the_profile_starts_before_an_announcing_step_not_after_it(lab_files):

@@ -145,8 +145,8 @@ class ClusterControl:
                 if ((state["action"] in ("stop", "idle-stop") and state["status"] == "Running")
                         or (state["action"] in ("start", "apply") and state["status"] == "Stopped")):
                     state["message"] = ""
-                if profile:
-                    state.update(cpus=profile["Config"]["CPUs"], memory_mb=profile["Config"]["Memory"])
+                if profile:  # a profile minikube is still writing may lack them
+                    state.update(cpus=(profile.get("Config") or {}).get("CPUs"), memory_mb=(profile.get("Config") or {}).get("Memory"))
         state.update(idle_seconds=None, stop_in_seconds=None)
         if not state["busy"] and state["status"] == "Running" and not self.jobs.active() and (not self.jobs.results_queue() or self.jobs.held_back()):
             state["idle_seconds"] = max(0, time.monotonic() - self.idle_since)
@@ -228,6 +228,10 @@ class ClusterControl:
             minutes = idle_minutes()
             if cluster.manually_stopped() or not minutes or now - self.idle_since < minutes * 60:
                 return
+        profile, error = self._profile(fresh=True)  # once per idle time: minikube takes seconds
+        if error or not profile or profile.get("Status") not in ("Running", "OK"):
+            self._busy()  # nothing runs that could stop: asked again after the next idle time
+            return
         try:
             self.request("idle-stop")  # rechecks the queue and claims the cluster atomically
         except cluster.Busy:

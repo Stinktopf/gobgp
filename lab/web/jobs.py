@@ -47,6 +47,7 @@ class Jobs:
     def __init__(self) -> None:
         self.lock = threading.Lock()
         self.worker: subprocess.Popen | None = None
+        self.terminated: subprocess.Popen | None = None  # a worker ended on purpose, e.g. by a pause: not a failure
         self.cluster_control = None
 
     def queue(self) -> list[str]:
@@ -65,7 +66,8 @@ class Jobs:
             dataset = Dataset.find(name)
             if problem := dataset.kept():
                 raise ValueError(problem)
-            dataset.write_status({**dataset.status, "state": "queued"})
+            if dataset.status.get("state") != "running":  # Resume on the running result: it runs on, and stays so
+                dataset.write_status({**dataset.status, "state": "queued"})
             if name not in (queue := self.queue()):
                 self._save(queue + [name])
 
@@ -108,8 +110,7 @@ class Jobs:
         if simulation.same_process(now.get("pid"), now.get("born")):
             os.kill(now["pid"], signal.SIGTERM)
         if self.worker and self.worker.poll() is None and self.worker.args[-2:] == ["again", dataset.name]:
-            self.worker.terminate()
-            self.worker.wait(timeout=10)
+            self._terminate()
         simulate.again_changed(dataset, state=state, pid=None, groups=[])
 
     def reorder(self, names: list[str]) -> None:
@@ -178,8 +179,7 @@ class Jobs:
                 simulation.kill_group(search.get("group"), search.get("group_born"))
                 os.kill(search["pid"], signal.SIGTERM)
             elif self.worker and self.worker.poll() is None:
-                self.worker.terminate()  # started, but not yet running; it stays queued
-                self.worker.wait(timeout=10)
+                self._terminate()  # started, but not yet running; it stays queued
 
     def held_back(self) -> bool:
         """Whether the queue has work but waits: paused, for an idle GPU or
@@ -249,8 +249,7 @@ class Jobs:
                 os.kill(running[1], signal.SIGTERM)  # the runner stops and writes "stopped"
                 return
             if self.worker and self.worker.poll() is None and self.worker.args[-1] == name:
-                self.worker.terminate()  # started, but not yet running
-                self.worker.wait(timeout=10)
+                self._terminate()  # started, but not yet running
             if state in ("queued", "running", "interrupted"):  # never started, interrupted, or its worker is gone
                 dataset.write_status({**dataset.status, "state": "stopped"})
 
@@ -328,7 +327,13 @@ class Jobs:
             if cluster.manually_stopped():  # results wait for Start, searches before them need no cluster
                 return
             dataset = Dataset.find(name)
-            if not dataset or dataset.status["state"] in ("finished", "failed", "stopped"):
+            try:
+                state = dataset.status["state"] if dataset else None
+            except (OSError, ValueError, KeyError) as e:  # an unreadable status: failed, else the queue would wait on it forever
+                log.error("%s: unreadable status, left out of the queue: %s", name, e)
+                self._save([n for n in self.queue() if n != name])
+                continue
+            if not dataset or state in ("finished", "failed", "stopped"):
                 # Done, or ended for a reason that needs attention.
                 self._save([n for n in self.queue() if n != name])
                 continue
@@ -347,10 +352,19 @@ class Jobs:
                 )
             return
 
+    def _terminate(self) -> None:
+        """Ends the worker on purpose: _ended then marks nothing failed."""
+        self.terminated = self.worker
+        self.worker.terminate()
+        self.worker.wait(timeout=10)
+
     def _ended(self) -> None:
         """Marks the result of a worker that failed before its runner took over as failed."""
         worker, self.worker = self.worker, None
         if not worker or worker.poll() is None or worker.returncode in (0, cluster.BUSY):
+            return
+        if worker is self.terminated:  # ended here on purpose, e.g. by a pause: its result stays queued
+            self.terminated = None
             return
         if worker.args[-2] == "again":  # the simulator's new answer failed. Ended by a signal, as on a pause: it plays again
             if worker.returncode > 0 and (dataset := Dataset.find(worker.args[-1])) and (simulate.again(dataset) or {}).get("state") in ("queued", "running"):

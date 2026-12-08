@@ -210,10 +210,14 @@ def test_legacy_server_is_adopted_and_stopped_without_pidfile(isolated, monkeypa
     monkeypatch.setattr(service, "unit", dict)
     entry = tmp_path / "lab"
     entry.write_text("import time; time.sleep(60)")
-    with subprocess.Popen([sys.executable, str(entry), "serve", "--http", "--port", "8456"], cwd=config.ROOT) as child:
+    import socket
+    with socket.socket() as free:  # a port nothing else of the host serves on
+        free.bind(("127.0.0.1", 0))
+        port = free.getsockname()[1]
+    with subprocess.Popen([sys.executable, str(entry), "serve", "--http", "--port", str(port)], cwd=config.ROOT) as child:
         try:
             state = service.discover()
-            assert state["pid"] == child.pid and state["port"] == 8456 and state["http"]
+            assert state["pid"] == child.pid and state["port"] == port and state["http"]
             service.stop()
             child.wait(timeout=2)
             service.stop()  # already gone
@@ -684,6 +688,7 @@ def test_the_web_server_gives_open_connections_a_limit_on_stop(isolated, monkeyp
     from lab.web import app
 
     runs = []
+    monkeypatch.setattr("atexit.register", lambda fn: fn)  # the server's last word would come at the end of the tests
     monkeypatch.setattr(uvicorn, "run", lambda *a, **kw: runs.append(kw))
     monkeypatch.setattr(app, "create_app", lambda: None)
     (config.SETTINGS / "tls.crt").parent.mkdir(parents=True, exist_ok=True)

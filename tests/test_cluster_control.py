@@ -304,6 +304,23 @@ def test_an_agent_gets_minikubes_answer_of_now_not_of_minutes_ago(power):
     assert control.snapshot(fresh=True)["status"] == "Stopped"  # asked now, not the old answer
 
 
+def test_idle_stops_nothing_that_does_not_run(power):
+    control, state = power
+    state["status"] = "Stopped"
+    control.profile = None
+    control.idle_since = time.monotonic() - 1801
+    control.idle()
+    assert control.thread is None and state["stops"] == 0
+    assert time.monotonic() - control.idle_since < 5  # asked again only after the next idle time
+
+
+def test_a_profile_without_its_config_shows_no_resources(power, monkeypatch):
+    control, state = power
+    monkeypatch.setattr(cluster.Cluster, "_profile", lambda self: {"Status": "Running"})
+    snapshot = control.snapshot()
+    assert snapshot["status"] == "Running" and snapshot["cpus"] is None and snapshot["memory_mb"] is None
+
+
 def test_the_idle_time_goes_on_across_restarts_of_the_web_server(power, monkeypatch):
     control, state = power
     monkeypatch.setattr(control.jobs, "queue", list)

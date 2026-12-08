@@ -383,3 +383,42 @@ def test_the_routers_are_reached_over_a_socket_only_the_lab_user_can_enter(tmp_p
     finally:
         routers.close()
     assert not routers.socket.exists()
+
+
+LAB_ENDS = """
+import os, sys, time
+from pathlib import Path
+from lab import cluster, config
+config.SETTINGS = Path(sys.argv[1])
+routers = cluster.Routers()
+print(routers.proxy.pid, flush=True)
+time.sleep(60)
+"""
+
+
+def test_the_proxy_ends_with_the_lab_even_when_it_is_killed(tmp_path, monkeypatch):
+    import signal
+    import subprocess
+    import sys
+
+    if not cluster._die_with_parent():
+        pytest.skip("needs setpriv --pdeathsig")
+    tools = tmp_path / "fake"
+    tools.mkdir()
+    (tools / "kubectl").write_text(FAKE_PROXY)
+    (tools / "kubectl").chmod(0o755)
+    env = {**os.environ, "PATH": f"{tools}:{os.environ['PATH']}"}
+    lab = subprocess.Popen([sys.executable, "-c", LAB_ENDS, str(tmp_path / "s")], stdout=subprocess.PIPE, text=True, env=env,
+                           cwd=config.ROOT)
+    proxy = int(lab.stdout.readline())
+    os.kill(proxy, 0)  # it runs
+    lab.send_signal(signal.SIGKILL)
+    lab.wait()
+    for _ in range(50):
+        try:
+            os.kill(proxy, 0)
+        except ProcessLookupError:
+            return
+        time.sleep(0.1)
+    os.kill(proxy, signal.SIGKILL)
+    pytest.fail("the proxy outlived the lab")

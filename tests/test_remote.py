@@ -119,6 +119,22 @@ def test_a_result_and_a_search_come_back_whole(lab):
     assert remote.pull(got["url"], got["token"], force=True).read_text() == stored
 
 
+def test_force_never_replaces_what_runs_or_waits_here(lab):
+    c, owner, entry = lab
+    got = download(entry, "t-pull")
+    results.queue_file().write_text(json.dumps(["t-pull"]))
+    with pytest.raises(ValueError, match="queued"):
+        remote.pull(got["url"], got["token"], force=True)
+    results.queue_file().write_text("[]")
+    from lab import cluster
+    with cluster.claim("t-pull"), pytest.raises(ValueError, match="running"):
+        remote.pull(got["url"], got["token"], force=True)
+    got = download(entry, SEARCH)
+    (simulation.folder() / f"{SEARCH}.json").write_text(json.dumps({"id": SEARCH, "state": "queued", "findings": []}))
+    with pytest.raises(ValueError, match="queued here"):
+        remote.pull(got["url"], got["token"], force=True)
+
+
 def test_a_copy_taken_while_it_ran_comes_back_stopped(lab):
     c, owner, entry = lab
     source = results.Dataset.find("t-pull")

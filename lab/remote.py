@@ -65,12 +65,18 @@ def _get(url: str, token: str, fingerprint: str | None) -> requests.Response:
 
 def pull(url: str, token: str, fingerprint: str | None = None, force: bool = False) -> Path:
     """Fetches what the address names into this lab and returns where it went. One of the same name is
-    replaced only with force."""
+    replaced only with force, and never while it runs or waits here."""
     kind, name = target(url)
     if kind == "search":
         where = simulation.folder() / f"{name}.json"
         if where.exists() and not force:
             raise FileExistsError(f"Search {name} is here already. --force replaces it.")
+        try:
+            state = simulation.search(name).get("state") if where.exists() else None
+        except LookupError:
+            state = None
+        if state in ("queued", "running"):
+            raise ValueError(f"Search {name} is {state} here. Stop it first.")
         with _get(url, token, fingerprint) as answer:
             content = answer.content
         json.loads(content)  # whole, or not at all
@@ -78,8 +84,11 @@ def pull(url: str, token: str, fingerprint: str | None = None, force: bool = Fal
         where.write_bytes(content)
         return where
     where = results.PRIVATE / name
-    if (where.exists() or results.Dataset.find(name)) and not force:
+    local = results.Dataset.find(name)
+    if (where.exists() or local) and not force:
         raise FileExistsError(f"Result {name} is here already. --force replaces it.")
+    if local and (problem := local.busy()):
+        raise ValueError(f"Result {name}: {problem}")
     with tempfile.TemporaryDirectory(prefix="obgp-pull-") as tmp:
         archive = Path(tmp) / "result.tar.gz"
         with _get(url, token, fingerprint) as answer, archive.open("wb") as out:

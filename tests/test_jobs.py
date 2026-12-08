@@ -75,6 +75,40 @@ def test_a_worker_failing_before_it_starts_is_not_retried(lab_files, monkeypatch
     assert jobs.worker is None and jobs.queue() == []
 
 
+def test_a_worker_ended_by_a_pause_before_it_ran_leaves_its_result_queued(lab_files, monkeypatch):
+    import subprocess
+    import sys
+
+    d = waiting_result("t-paused")
+    jobs = J.Jobs()
+    jobs._save(["t-paused"])
+    jobs.worker = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)", "t-paused"])
+    jobs.pause()
+    assert jobs.worker.returncode < 0
+    jobs._step()
+    assert d.status["state"] == "queued" and jobs.queue() == ["t-paused"]
+
+
+def test_an_unreadable_status_leaves_the_queue_instead_of_holding_it(lab_files, monkeypatch, caplog):
+    d = waiting_result("t-broken")
+    waiting_result("t-next")
+    (d.path / "status.json").write_text("{")
+    jobs = J.Jobs()
+    jobs._save(["t-broken", "t-next"])
+    monkeypatch.setattr(J.host, "docker_running", lambda: True)
+    monkeypatch.setattr(J.host, "uptime_s", lambda: 10**6)
+    monkeypatch.setattr(J.subprocess, "Popen", lambda args, **kw: type("W", (), {"args": args, "poll": lambda self: None, "pid": 1})())
+    jobs._step()
+    assert jobs.queue() == ["t-next"] and jobs.worker.args[-1] == "t-next" and "unreadable status" in caplog.text
+
+
+def test_resume_on_the_running_result_leaves_it_running(lab_files):
+    d = waiting_result("t-runs")
+    d.write_status({"state": "running", "pid": 1})
+    J.Jobs().enqueue("t-runs")
+    assert d.status["state"] == "running"
+
+
 def test_a_result_that_runs_or_waits_is_not_deleted(lab_files, monkeypatch):
     from lab import cluster
 

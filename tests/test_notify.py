@@ -139,6 +139,35 @@ def test_unforeseen_broken_properties_and_the_end_of_a_search_are_told(lab_files
     assert failed["description"] == "the simulator timed out" and posted.calls[1]["content"] == "@here"
 
 
+def test_without_a_webhook_nothing_is_estimated(lab_files, monkeypatch):
+    from lab import estimate
+
+    monkeypatch.setattr(estimate, "history", lambda: (_ for _ in ()).throw(AssertionError("estimated")))
+    notify.result_started(result("running", done=0, total=6))
+    notify.result_ended(result("finished"))
+    notify.search_ended({"id": "1", "state": "done"})
+
+
+def test_a_notification_neither_stops_a_result_nor_hides_how_it_ended(lab_files, monkeypatch, caplog):
+    import pytest
+
+    from lab import cli, cluster, results, runner
+
+    d = results.Dataset.create(Experiment.load(config.path("lab-smoke")), "t-told")
+    monkeypatch.setattr(cli.logging, "basicConfig", lambda **kw: None)
+    monkeypatch.setattr(cli.signal, "signal", lambda *a: None)
+    monkeypatch.setattr(notify, "result_started", lambda d: 1 / 0)
+    monkeypatch.setattr(notify, "result_ended", lambda d: 1 / 0)
+    ran = []
+    monkeypatch.setattr(runner, "run", lambda d, stop: ran.append(d.name))
+    assert cli._run(d) == 0 and ran == ["t-told"] and cluster.holder() is None
+    assert caplog.text.count("no notification") == 2
+    monkeypatch.setattr(runner, "run", lambda d, stop: (_ for _ in ()).throw(RuntimeError("the run broke")))
+    with pytest.raises(RuntimeError, match="the run broke"):
+        cli._run(d)
+    assert cluster.holder() is None
+
+
 def test_a_killed_web_server_is_told_apart(monkeypatch):
     sent = []
     monkeypatch.setattr(notify, "send", lambda embed, **kw: sent.append(embed["description"]))

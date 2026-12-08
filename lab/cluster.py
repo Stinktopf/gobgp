@@ -1,6 +1,6 @@
 """The minikube cluster, router images and Helm deployments."""
 
-import ctypes
+import atexit
 import fcntl
 import functools
 import hashlib
@@ -11,6 +11,7 @@ import os
 import platform
 import re
 import select
+import shutil
 import signal
 import socket
 import subprocess
@@ -915,10 +916,19 @@ class Watch(threading.Thread):
         self.done.set()
 
 
-def _die_with_parent() -> None:
-    """Runs in a child before exec: the kernel ends it when the thread that
-    started it ends, with the lab, even by SIGKILL."""
-    ctypes.CDLL(None, use_errno=True).prctl(1, signal.SIGTERM)  # PR_SET_PDEATHSIG
+@functools.cache
+def _die_with_parent() -> list[str]:
+    """The prefix of a command whose process the kernel ends when the thread that
+    started it ends, with the lab, even by SIGKILL: setpriv sets PR_SET_PDEATHSIG
+    and runs the command. Not in Python before the exec: that is unsafe beside
+    threads. Empty where setpriv cannot: the lab then ends the process at its exit."""
+    if not (setpriv := shutil.which("setpriv")):
+        return []
+    try:
+        usage = subprocess.run([setpriv, "--help"], capture_output=True, text=True, timeout=10).stdout
+    except (OSError, subprocess.SubprocessError):
+        return []
+    return [setpriv, "--pdeathsig", "TERM", "--"] if "--pdeathsig" in usage else []
 
 
 class _UnixConnection(urllib3.connection.HTTPConnection):
@@ -1003,8 +1013,10 @@ class Routers:
     def _start(self) -> None:
         accept = f"--accept-paths=^/api/v1/namespaces/{NAMESPACE}/pods/[^/]+/proxy/.*$"
         self.socket.unlink(missing_ok=True)  # left by a proxy that ended, kubectl does not listen on it again
-        proxy = subprocess.Popen(["kubectl", "--context", PROFILE, "proxy", f"--unix-socket={self.socket}", accept],
-                                 stdout=subprocess.PIPE, text=True, preexec_fn=_die_with_parent)
+        proxy = subprocess.Popen([*_die_with_parent(), "kubectl", "--context", PROFILE, "proxy", f"--unix-socket={self.socket}", accept],
+                                 stdout=subprocess.PIPE, text=True)
+        if not _die_with_parent():
+            atexit.register(lambda: proxy.poll() is None and proxy.terminate())
         ready, _, _ = select.select([proxy.stdout], [], [], self.START_S)
         line = proxy.stdout.readline() if ready else ""
         if "Starting to serve" not in line:

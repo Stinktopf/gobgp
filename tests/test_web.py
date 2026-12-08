@@ -920,6 +920,17 @@ def test_router_colours_have_one_source():
         assert "--router-" in source and "#0284c7" not in source
 
 
+def test_a_copied_menu_is_enhanced_anew():
+    # A variant added in the editor is a copy of the last row, its select marked enhanced and its button dead.
+    # ui.js tells its own elements from copies, not by the mark, and removes the copied button.
+    ui = (config.ROOT / "lab/web/static/ui.js").read_text()
+    enhance = ui.split("function enhance(root)")[1].split("\n  }\n")[0]
+    assert "data-custom" not in enhance and "done.has(e)" in enhance and "input[data-list]" in enhance
+    assert 'nextElementSibling?.matches(".select-button")' in ui
+    editor = (config.ROOT / "lab/web/templates/experiment.html").read_text()
+    assert "cloneNode(true)" in editor and "dataset.custom" not in editor
+
+
 def test_a_failed_result_says_failed_at_once_and_what_the_lab_does_meanwhile(client, monkeypatch):
     import json
 

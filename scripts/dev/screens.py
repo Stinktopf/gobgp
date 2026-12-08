@@ -1,4 +1,5 @@
-"""Screenshots of every page and tab, see screens.sh. On the phone it also
+"""Screenshots of every page and tab, see screens.sh. It checks that the Mode
+menu of a variant added in the experiment editor opens. On the phone it also
 checks what the guidelines for touch ask: no sideways scrolling, targets of
 at least 24 px (WCAG 2.2) and 44 px (Apple) outside dense grids, fields and
 selects of at least 36 px, which cannot have an invisible target around them,
@@ -88,12 +89,28 @@ def login(page, base: str) -> None:
     page.wait_for_load_state()
 
 
+def added_variant_menus(page) -> str:
+    """The Mode menu of a variant added in the editor opens and sets its select: empty if it does, else what fails."""
+    page.click("#add-variant")
+    row = page.locator(".variant").last
+    row.locator("[data-mode] + .select-button").click()
+    options = page.locator(".popover [role=option]")
+    if not options.count():
+        return "the Mode menu of an added variant opens no list"
+    label = options.nth(1).inner_text()
+    options.nth(1).click()
+    chosen = row.locator("[data-mode]")
+    if chosen.evaluate("s => s.selectedOptions[0].textContent.trim()") != label:
+        return "the Mode menu of an added variant does not set its select"
+    return ""
+
+
 def main() -> None:
     out = Path(sys.argv[1] if len(sys.argv) > 1 else tempfile.mkdtemp(prefix="obgp-screens-"))
     only = sys.argv[2] if len(sys.argv) > 2 else ""
     out.mkdir(parents=True, exist_ok=True)
     pages = [only] if only.startswith("/") else list(PAGES)  # a path of its own, e.g. a case of the Simulation
-    wide, faults = [], {}
+    wide, faults, broken = [], {}, []
     with serve() as base:
         with sync_playwright() as p:
             for size, (width, height) in SIZES.items():
@@ -117,12 +134,16 @@ def main() -> None:
                             wide.append(f"{size} {path}")
                         if phone and scheme == "light":
                             faults[path] = page.evaluate(AUDIT)
+                        if path == "/experiments/new" and not phone and scheme == "light":
+                            broken.append(added_variant_menus(page))
                         if path == "/benchmark" and not only.startswith("/"):  # and the first benchmark or profiled result there, if any
                             first = page.evaluate("document.querySelector('a[href^=\"/benchmark/\"]')?.getAttribute('href')")
                             if first and first not in pages:
                                 pages.append(first)
                 browser.close()
     print(f"Screenshots in {out}")
+    for line in filter(None, broken):
+        print(f"Broken: {line}")
     for line in dict.fromkeys(wide):
         print(f"Scrolls sideways: {line}")
     for path, f in faults.items():

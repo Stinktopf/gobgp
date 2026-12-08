@@ -276,7 +276,13 @@ window.UI = {
 
   const fire = (el) => ["input", "change"].forEach((t) => el.dispatchEvent(new Event(t, { bubbles: true })));
 
+  // The elements enhanced here. A copy of one, by cloneNode or from the history
+  // of htmx, carries the marks but no handlers: it is enhanced anew.
+  const done = new WeakSet();
+
   function enhanceSelect(select) {
+    done.add(select);
+    if (select.nextElementSibling?.matches(".select-button")) select.nextElementSibling.remove();  // a copy's dead button
     select.dataset.custom = "1";
     const button = UI.el("button", `${select.className} select-button`);
     button.type = "button";
@@ -302,8 +308,10 @@ window.UI = {
   }
 
   function enhanceSuggestions(input) {
+    done.add(input);
     input.dataset.custom = "1";
-    const list = input.getAttribute("list");
+    const list = input.getAttribute("list") || input.dataset.list;
+    input.dataset.list = list;  // for a copy
     input.removeAttribute("list");  // no native suggestions
     input.setAttribute("autocomplete", "off");
     input.setAttribute("role", "combobox");
@@ -320,8 +328,8 @@ window.UI = {
   }
 
   function enhance(root) {
-    root.querySelectorAll?.("select:not([data-custom]):not([multiple])").forEach(enhanceSelect);
-    root.querySelectorAll?.("input[list]:not([data-custom])").forEach(enhanceSuggestions);
+    root.querySelectorAll?.("select:not([multiple])").forEach((e) => done.has(e) || enhanceSelect(e));
+    root.querySelectorAll?.("input[list], input[data-list]").forEach((e) => done.has(e) || enhanceSuggestions(e));
   }
   addEventListener("DOMContentLoaded", () => {
     enhance(document);

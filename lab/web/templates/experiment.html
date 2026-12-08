@@ -305,10 +305,8 @@
     const rows = document.getElementById("variants");
     const last = rows.querySelector(".variant:last-child");
     const i = Math.max(-1, ...[...rows.querySelectorAll("input[name$=_name]")].map((e) => +e.name.slice(1).split("_")[0])) + 1;
-    const row = last.cloneNode(true);
+    const row = last.cloneNode(true);  // its menus and suggestions are enhanced anew as it appears (ui.js)
     row.querySelectorAll("input, select").forEach((input) => {
-      // The clone is enhanced as a new field, with the suggestions of the refs.
-      if (input.name.endsWith("_ref")) { input.setAttribute("list", "refs"); delete input.dataset.custom; }
       input.name = input.name.replace(/^v\d+_/, `v${i}_`);
       if (input.type === "checkbox") input.checked = false;
       else if (input.tagName === "SELECT") input.selectedIndex = 0;

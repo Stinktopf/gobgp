@@ -106,6 +106,10 @@ def test_experiment_builder(client):
     assert "4 runs" in client.post("/experiments/estimate", data=form).text
     refused = client.post("/experiments/save", data={**form, "name": "t-f", "v0_ref": "no-such-ref"})
     assert refused.status_code == 422 and "unknown git ref" in refused.json()["problems"][0]
+    # The checkboxes send the page's order: saving again keeps the file's, a new topology goes last.
+    saved = client.post("/experiments/save", data={**form, "topologies": ["germany50", "bad-gadget"], "original": "t-e", "memory_mb": "16384"})
+    assert saved.json() == {"saved": "t-e"}
+    assert Experiment.load(config.path("t-e")).topologies == ["bad-gadget", "germany50"]
 
 
 def test_settings(client):

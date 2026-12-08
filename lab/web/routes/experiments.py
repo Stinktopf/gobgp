@@ -419,8 +419,23 @@ async def experiment_save(request: Request):
         return JSONResponse({"saved": e.name, "not_started": str(error)})
 
 
+def in_file_order(e: Experiment, original: str) -> Experiment:
+    """The topologies and scenarios in the order of the file the editor opened, new ones after it:
+    the checkboxes send them in the order of the page."""
+    try:
+        before = Experiment.load(config.path(original)) if original else None
+    except (ValueError, OSError):
+        before = None
+    if before is None:
+        return e
+    order = lambda old: lambda x: old.index(x) if x in old else len(old)
+    return e.model_copy(update={"topologies": sorted(e.topologies, key=order(before.topologies)),
+                                "scenarios": sorted(e.scenarios, key=order(before.scenarios))})
+
+
 def save_checked(e: Experiment, original: str, mode: str | None) -> None:
     check_rename("experiment", e.name, original, mode, config.path)
+    e = in_file_order(e, original)
     e.check_files()
     cluster.check_modes(e)
     config.save(e)

@@ -36,8 +36,7 @@ The paper's experiment `ifip-networking-2026` stays as it was published.
   `sampling: {profile_s: 120, profile_routers: 3}` the three routers with the most neighbors take CPU
   profiles in chunks of 5 s from the start of the first announcing step until rest and its quiet time,
   alike in every mode, at most 120 s. A profile cut before rest, or of a run without rest, is kept but
-  gives no profile metrics, so that no mode gains by a shorter window. Each chunk is kept beside the run as `cpu-<router>-<t>.pb.gz`, t its start in the run's
-  seconds, the allocations at start and end as `allocs-<router>-start.pb.gz` and `-end`, for `go tool pprof`.
+  gives no profile metrics, so that no mode gains by a shorter window. Profiles stay beside the run for `go tool pprof`.
 - **Recording:** with `sampling: {record_routers: 3}` the three routers with the most neighbors record
   every UPDATE they receive from the first announcing step on, kept beside the run as
   `updates-<router>.mrt.gz` (MRT, whole seconds).
@@ -47,11 +46,10 @@ The paper's experiment `ifip-networking-2026` stays as it was published.
   what it sent so far. The variants are the modes or commits compared, on the same input. The final
   check keeps what the router sent each feeder and a digest of it, equal when two runs sent the same.
   A feed names a recorded result, so its scenario and experiment are saved in the lab for each comparison.
-- **Benchmark:** `benchmark: {baseline: <ref>, candidates: [<ref>], modes: [obgp-rp-pn]}` (Experiments, New benchmark)
+- **Benchmark:** `benchmark: {baseline: <ref>, candidates: [<ref>], modes: [obgp-rp-pn]}`
   makes one result: per mode the baseline, its A/A twin and each candidate run the workload on the whole network,
   the routers with the most neighbors profiled, as many as `profile_routers` sets. With `feed: true` the baseline first records what that router receives, once per
-  mode, and the others get it fed to that router alone. The variants, the speed rule and the profiles follow. The
-  Benchmark area shows the verdict per mode and compares a chosen pair, Reference and Compared with, on one radar.
+  mode, and the others get it fed to that router alone. The variants, the speed rule and the profiles follow.
 - **Changes for speed:** see Benchmark, and the speed rule under Statistics, which the lab judges (MCP `speed`).
   With `sampling: {paths: false}` the routers read no paths while they sample, so their CPU is their own:
   loops and black holes on the way and path lengths are then not measured.
@@ -62,6 +60,8 @@ The paper's experiment `ifip-networking-2026` stays as it was published.
   with an MRAI at least one and a half MRAI. A router that samples rarely stands by its latest sample
   while its next one shows no change.
 - **Reference:** the BGP run of the same seed, where it came to rest.
+- **Converge, oscillate:** a run converges when it comes to rest, and oscillates when it never does. The metric
+  key `convergence_s` is Full reach, not rest.
 
 ## Metrics
 
@@ -101,8 +101,9 @@ A *path* is one AS path to a prefix from one neighbor. A *route* is the path a r
 Loops and black holes on the way follow the next hops each router samples on every change, each from
 when it was read, not from the time of its sample. The routers read one after another, so a loop or black
 hole shorter than two sampling intervals may be no more than that. The problems count only longer ones. Above 256 prefixes every router follows the same
-sample of 256. With a table per neighbor, `bgp-pn` and `-pn` alike, packets from an eBGP
-neighbor follow the route sent to it, see [DESIGN.md](../DESIGN.md#a-table-per-neighbor). A
+sample of 256. With a table per neighbor, `bgp-pn` and `-pn` alike, packets follow
+[their ingress](../DESIGN.md#a-table-per-neighbor), in a mixed mode routers with one table forward on their best
+route. The controller reads the route sent to each eBGP neighbor from the Adj-RIB-Out. A
 stopped router forwards nothing. Back up, it counts as neither loop nor black hole until it has told
 its routes again, as its old ones went with the restart.
 
@@ -138,7 +139,7 @@ Every run is checked at its end against its reference, whatever its scenario che
 | Sessions dropped without a step | drops no step explains |
 | At rest where the simulator never rests | a run comes to rest where the simulator never did |
 | No final check | skipped, for tables above 2000 prefixes or a router that does not answer twice within 120 s |
-| Routes at rest worse or better than the baseline's | a commit-only variant chooses routes of another quality at rest than the baseline of the same seed (AS path length and neighbor relation, in a feed the path length a feeder gets). Routers that also differ in the A/A variant do not count. Where they differ there too, as OBGP's may, the routes of all routers added up compare instead: prefixes held, path lengths summed and routes from customers, peers and providers. Paired by seed: per seed the variant's total minus the mean of the baseline's and the A/A variant's, the same commit, then the exact two-sided Wilcoxon signed-rank test over the seeds, Holm-corrected across the five totals at 5 %. The message gives the Hodges-Lehmann shift and its share of the baseline's total. Only a shift of at least 1 % of a total, 0.1 % of prefixes held, fails: OBGP's routes at rest follow the order of messages, which any change of the code moves a little. A total that shifts between the A/A variant and the baseline themselves is not judged. While the result still runs, a shift is told and judged once all its seeds are done. A shift is a property of the variant, so every one of its runs that varies tells it |
+| Routes at rest worse or better than the baseline's | a commit-only variant chooses routes of another quality at rest than the baseline of the same seed (AS path length and neighbor relation, in a feed the path length a feeder gets). Routers that also differ in the A/A variant do not count. Where they differ there too, as OBGP's may, the [totals at rest](#statistics) compare instead |
 
 Two notes tell how such a variant's routes at rest were compared. They fail no run.
 
@@ -152,7 +153,7 @@ and every run of a cell whose scenario chooses targets or whose variant chooses 
 Each failed check and broken property is judged against it:
 
 - **Predicted:** the simulator showed it for that mode in some order, e.g. BGP without rest on BAD GADGET.
-  BAD GADGET has a stable state: BGP comes to rest there in some orders and runs, not in all.
+  BAD GADGET has a state at rest: BGP comes to rest there in some orders and runs, not in all.
 - **Not predicted:** the simulator played the mode and scenario and did not show it. This fails a result.
   Where a run contradicts the prediction, the simulator plays that cell in 1,000 orders first: rest, a failed
   check, a loop, black hole or block on the way.
@@ -170,10 +171,9 @@ failed it as well. A calibration result passes only where `lab calibrate` finds 
 every router has the withdrawal come from the link delays and one TCP round trip per hop. They are derived,
 not measured.
 
-With an MRAI, rest is not predictable. The simulator plays the MRAI as coalescing, without its timer
-([details](simulator.md#lab-steps-in-the-simulator)). A run without rest is then
-predicted where the simulator showed it and not judged otherwise, and a run at rest where the simulator never rests is
-not a problem. The agreement of simulator and lab then gives no signal on rest. Checks, lost routes and loops stay judged.
+With an MRAI, rest is not predictable, as the simulator has [no MRAI timer](simulator.md#lab-steps-in-the-simulator).
+A run without rest is then predicted where the simulator showed it and not judged otherwise, and a run at rest where
+the simulator never rests is not a problem. Checks, lost routes and loops stay judged.
 
 - **Error:** a run without samples.
 - **Not measured:** a completed run without a rest value, e.g. when its samples after the last step span
@@ -189,33 +189,33 @@ not a problem. The agreement of simulator and lab then gives no signal on rest. 
   Every other variant is tested against the baseline, Holm-corrected across its cells. An experiment
   whose runs cannot reach 5 % after Holm is refused.
 - **Never pooled:** modes are compared, never combined.
+- **Totals at rest:** for a commit-only variant, prefixes held, path lengths summed and routes from customers,
+  peers and providers, of all routers added up. Per seed the variant's total minus the mean of the baseline's
+  and the A/A variant's, then the exact two-sided Wilcoxon signed-rank test over the seeds, Holm-corrected
+  across the five totals at 5 %, with the Hodges-Lehmann shift.
+- **Shift that fails:** at least 1 % of a total, 0.1 % of prefixes held, as OBGP's routes at rest follow the
+  order of messages, which any change of the code moves a little. A total that shifts between the A/A variant
+  and the baseline is not judged. A shift is judged once all seeds are done, and every run of the variant that varies tells it.
 - **Speed rule:** `speed: {baseline: <ref>, metric: cpu_s_mean, margin_pct: 5, guards: [settle_s, rss_mean, flaps], guard_pct: 10}`.
-  The baseline ref is the same commit in every mode and stands twice in each mode it compares, the second time as its
-  A/A variant. Every other ref of that mode and settings is a candidate. The experiment is refused when its runs
-  cannot reach the corrected level for all its comparisons, e.g. 7 runs for two. A candidate is *faster* in a cell where its Hodges-Lehmann interval, at a level Bonferroni-corrected
-  for all candidate cells, lies below minus the margin of the baseline's median, Holm's p is below 5 %, it chooses
-  and sends what the baseline does at rest, and no guard gets worse beyond its percent, times also by their
-  resolution. The margin comes from earlier A/A pairs. Where the A/A variant shifts beyond the margin itself,
-  the lab moved and no verdict is given. Other verdicts: slower, slower within the margin, no change shown, faster but
-  worse elsewhere, faster with a guard unmeasured, behaves differently, too few runs. With few runs, faster
-  needs every paired difference beyond the margin: the exact interval then spans the smallest and largest difference.
-  Where the routes at rest vary between runs of the baseline itself, as OBGP's may, they are not compared route by
-  route: the verdict stands on the speed, the guards and their totals at rest, and says so. The properties every run is checked for still hold for it.
+  The baseline ref is the same commit in every mode and stands twice in each mode, the second time as its
+  A/A variant. Every other ref of that mode and settings is a candidate.
+- **Faster:** in a cell where the candidate's Hodges-Lehmann interval, Bonferroni-corrected for all candidate
+  cells, lies below minus the margin of the baseline's median, Holm's p is below 5 %, it chooses and sends what
+  the baseline does at rest, and no guard gets worse beyond its percent. Times count with their resolution.
+- **Margin:** from earlier A/A pairs. Where the A/A variant shifts beyond it, the lab moved and no verdict is given.
+- **Few runs:** an experiment whose runs cannot reach the corrected level is refused, e.g. 7 runs for two
+  comparisons. With few runs, faster needs every paired difference beyond the margin.
+- **Other verdicts:** slower, slower within the margin, no change shown, faster but worse elsewhere, faster with
+  a guard unmeasured, behaves differently, too few runs.
+- **Routes that vary:** where the baseline's own routes at rest vary between runs, as OBGP's may, the verdict
+  stands on the speed, the guards and the totals at rest, and says so.
 
 ## Threats to validity
 
 - **One host:** all routers share its CPUs. Each result marks the runs where the host or a router's sampling was at its limit.
-- **Unbound before November 2026:** results until then ran on any CPU of the host. Rates of oscillating
-  modes, such as updates at rest, depend on the CPUs there and compare only within one result. Oscillating
-  routers grew large there, as GoBGP queues updates to each neighbor without bound. A router past 1 GiB
-  now leaves a heap profile with its run.
-- **Metrics before 14 November 2026:** gobgpd counted the routes advertised to each neighbor at every
-  read of its metrics, about once a second, and held back BGP messages meanwhile. On large routers,
-  above all with a table per neighbor, that slowed the router and its sampling. The lab now reads no such count.
-- **Metrics per neighbor before 27 November 2026:** gobgpd built them at every read of its metrics, a second
-  copy of every neighbor besides the one the controller reads. Routers of commits before the setting
-  `GOBGP_METRICS_PEERS` still do. A benchmark of such a commit against a newer one counts that cost as the
-  router's, so it compares commits on the same side of it only.
+- **Older results:** results before November 2026 ran on any CPU of the host, results before 27 November 2026
+  with costlier reads of the metrics. Rates compare only within one result, benchmarks only between commits on
+  the same side of the setting `GOBGP_METRICS_PEERS`.
 - **Resolution:** times are exact to two sampling intervals, 0.2 s at 10 Hz, 2 s for the Internet runs.
   A run whose slowest router sampled below 90 % of the rate set samples at its limit: its resolution is two
   of that router's intervals, and a settle time below it shows as such.
@@ -224,7 +224,7 @@ not a problem. The agreement of simulator and lab then gives no signal on rest. 
   reaches 97.9, 99.2 or 96.9 %.
 - **Exploratory tests:** all but the primary comparison are uncorrected.
 - **CAIDA:** its relations are inferred, and some are wrong.
-- **Simulator:** one prefix, no timers, an MRAI only as coalescing, small networks enumerated rather than the Internet sampled.
+- **Simulator:** one prefix, [no timers](simulator.md#lab-steps-in-the-simulator), small networks enumerated rather than the Internet sampled.
 - **Feed:** the feeders send what the neighbors sent in the recorded run, not what they would send in
   answer to the router's own updates, so a feed measures a router on a fixed input, not a network.
   Recording costs the recording router time, so a run that records measures it less exactly. A recording

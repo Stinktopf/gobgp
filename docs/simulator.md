@@ -2,7 +2,7 @@
 
 `obgp-sim` plays one prefix on every connected network up to five routers with gobgpd's own decision code.
 It compares each mode with BGP and finds where a mode loses a route, loops, forwards against the relations or
-never comes to rest. Six routers would take days.
+never comes to rest.
 
 ## What it shares with gobgpd
 
@@ -33,10 +33,7 @@ never comes to rest. Six routers would take days.
   `rest-states`, with how many and the routers that forward otherwise. A prediction gives the number per mode.
 - **No rest:** a run without rest that returns to an earlier state, every session with messages served
   and a second passed, has an order without end: repeating it never rests. A run stops at 20,000
-  messages otherwise and is undecided. Two states are the same where their times have the same order and their path IDs match up to renaming.
-  It is looked for after every message from the 500th to the 1,000th, then after every eighth, not above
-  12 routers and not once the state grows past 64 KiB. Counts on the way to rest stop with the cycle and
-  differ from searches before November 2026.
+  messages otherwise and is undecided.
 
 What it found: [DESIGN.md](../DESIGN.md#what-the-router-supports). Its limits: no timers, one prefix,
 small networks, see [Threats to validity](evaluation.md#threats-to-validity).
@@ -77,27 +74,12 @@ goes behind all others on the session, as in gobgpd's order of held advertisemen
 at once, as the first of its interval, gives way here too, and a withdrawal waits behind the updates of
 other path IDs, which gobgpd sends at once. The mapping in detail: `lab/simulate.py`.
 
-A result's new answer of the simulator, from the button "Ask the simulator again" or MCP `predict_again`, runs in the
-lab's queue as `again:<result>`, first and alone, as a search does: a running result ends its run and goes on after.
-It plays every cell again, then more orders where runs differ, see [Problems](evaluation.md#problems). Its state
-and how many orders it played are in the result's `again.json`. A part that does not end in time keeps its
-prediction of 20 orders, and the result's page says so. Simulator and lab compare on rest alike: at every step
-that waits for it and at the end. On the way both follow packets alike, by ingress where a router keeps a table
-per neighbor.
-
-## In the web UI
-
-- **Search:** the Simulation area starts one with a button. It waits in the lab's queue and needs no cluster.
-- **Problems:** grouped by kind, each with the modes that show it, its cause and its networks.
-- **Case:** one network played step by step on a map.
-  It also plays while an experiment runs, one case at a time, at the lowest priority.
-- **Play in the lab:** makes the case an experiment of every mode, with the simulator's prediction as checks.
-
-Searches are in `~/.config/obgp-lab/simulation/searches`.
+A result's new answer of the simulator runs in the lab's queue as `again:<result>`, see
+[Problems](evaluation.md#problems).
 
 ## Command line
 
-Its tests need `-tags obgpsim` and stay out of CI.
+Its tests need `-tags obgpsim` and stay out of CI. Searches are in `~/.config/obgp-lab/simulation/searches`.
 
 ```bash
 go run ./cmd/obgp-sim -routers 5 -out examples.json

@@ -1,13 +1,7 @@
 # Setup
 
-The lab needs a Linux host with Docker. Setup asks for resources, HTTPS and a password, then prints
-the address of the web UI.
-
-```bash
-git clone https://github.com/Stinktopf/gobgp.git && cd gobgp/scripts && ./setup.sh
-```
-
-Then open the address and run `lab-smoke`.
+Run setup as in the [README](../README.md#lab). The lab needs a Linux host with Docker. Setup asks for
+resources, HTTPS and a password, then prints the address of the web UI.
 
 ## Scripts
 
@@ -32,11 +26,9 @@ All in `scripts/`.
   plays the cut run again, once the host has run 15 minutes and Docker 5. The lab then starts only its own cluster.
 - **Failed for the host:** a result ends as failed, with a notification, when its cluster is lost a second time,
   when the cluster does not come back after 3 starts, or at a limit of the host. It is not restarted.
-- **Docker:** when Docker does not settle within 30 minutes, the lab pauses the queue.
-- **Clean cluster:** after every result the lab removes its routers, or deletes its own minikube profile at once
-  when the Kubernetes API does not answer. Meanwhile the result shows its end state and what the lab does. Before
-  every result it checks that the Kubernetes API answers and that no routers of another run stay. Otherwise it
-  deletes its own minikube profile and creates it anew. Results and other containers stay.
+- **Docker:** when Docker does not run steadily within 30 minutes, the lab pauses the queue.
+- **Clean cluster:** after every result the lab removes its routers. Where the Kubernetes API does not answer or
+  routers of another run stay, it deletes its own minikube profile and creates it anew, and results and other containers stay.
 - **Pause:** the running result ends its current run, then waits. A host can be restarted then without
   losing a run.
 - **Idle and GPU:** the cluster stops after 30 idle minutes by default, and new jobs wake it. Queued
@@ -68,7 +60,7 @@ All in `scripts/`.
 |---|---|---|---|
 | `lab-*`, `semantics-*` | 28 | 14 | |
 | `behaviour-*`, `ifip-networking-2026` | 50 | 25 | |
-| `internet-scale` | 128 | 128 | 256 GiB |
+| `internet-scale`, `performance-scale` | 128 | 128 | 256 GiB |
 | `internet-dfz` | 32, with full tables | 64 | 460 GiB |
 
 A smaller host skips the topologies that do not fit. The Internet experiments set the least they
@@ -100,16 +92,11 @@ A result is in one of three states. **Private** results are only in this lab, wh
 **Archived** results are frozen for Zenodo. **Legacy** is the paper's result `ifip-networking-2026`, in git
 under `results/public`, and no other result gets that state.
 
-**Archive** on a finished private result freezes it. Its samples are packed as xz, about 40 % smaller than
-gzip, and the caches go. `manifest.json` lists its experiment, commits, metric version, summary, verdict and
-the SHA-256 of every file. Nothing measured is lost. An archived result neither runs on nor can be deleted.
-**Unarchive** makes it private again, until it is on Zenodo.
-
-**Upload to Zenodo** asks where to, the sandbox or Zenodo, and for that choice typed out, then makes a
-draft with the result as one archive, which you complete and publish there: a DOI cannot be taken back.
-The tokens, one of sandbox.zenodo.org to try and one of zenodo.org, each with the scopes `deposit:write` and `deposit:actions`, go into the settings under Zenodo, readable by
-the lab's user only, and are never shown again. **Fetch DOI** keeps the DOI once the record is published.
-
-`results/archived.json` in the repository is the index of archived results on Zenodo, one entry each from
-**Copy index entry** on its page. Every lab lists those it does not hold, and **Fetch** downloads one,
-checks it against the index and every file against its manifest, and adds it as archived. No token is needed.
+- **Archive:** freezes a finished private result. Its samples are packed as xz and the caches go.
+  `manifest.json` lists its experiment, commits, metric version, summary, verdict and the SHA-256 of every
+  file. An archived result neither runs on nor can be deleted. Until it is on Zenodo it can be made private again.
+- **Zenodo:** an upload makes a draft with the result as one archive, which you complete and publish there.
+  The tokens of sandbox.zenodo.org and zenodo.org need the scopes `deposit:write` and `deposit:actions` and go
+  into the settings under Zenodo.
+- **Index:** `results/archived.json` lists the archived results on Zenodo. Every lab lists those it does not
+  hold and can fetch one, checked against the index and its manifest, without a token.

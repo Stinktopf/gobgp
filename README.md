@@ -22,7 +22,7 @@ so that under the assumptions of its proof it cannot. BGP messages stay as they 
 - **Router:** gobgpd with OBGP, every part switchable back to the paper's code.
 - **Lab:** BGP and OBGP on real routers in Kubernetes, from topology to statistics.
 - **Agents:** AI assistants operate the lab over MCP. By default a person approves each change.
-- **Simulator:** gobgpd's decision code on every small network, to find where OBGP deviates from BGP, replayed step by step in the lab's Simulation area.
+- **Simulator:** gobgpd's decision code on every small network, to find where OBGP deviates from BGP.
 
 ## How it works
 
@@ -38,8 +38,6 @@ Paths are ordered by AS path length, ties broken by ASN.
 
 What it costs: [Limitations](docs/router.md#limitations).
 
-The modes added since the paper have no archived lab results yet.
-
 ## Router
 
 Build, settings, modes and limitations: [docs/router.md](docs/router.md). Every design decision and what
@@ -54,7 +52,7 @@ the router supports: [DESIGN.md](DESIGN.md).
   </picture>
 </p>
 
-Like Containerlab, Kathará and Mininet, the lab runs real daemons, one Kubernetes pod per router. It adds:
+The lab runs real daemons, one Kubernetes pod per router:
 
 - **Experiments as files:** each result keeps its inputs, seeds and software versions.
 - **Scenarios:** steps that announce, withdraw, fail links and change policies.
@@ -65,7 +63,7 @@ Like Containerlab, Kathará and Mininet, the lab runs real daemons, one Kubernet
 <p align="center">
   <picture>
     <source srcset="assets/readme/replay-dark.png" media="(prefers-color-scheme: dark)">
-    <img src="assets/readme/replay-light.png" alt="Replay of BAD GADGET: BGP keeps sending updates, OBGP has come to rest" width="640">
+    <img src="assets/readme/replay-light.png" alt="Replay of BAD GADGET in the lab" width="640">
   </picture>
   <br><sub>A replay of BAD GADGET: BGP keeps sending updates, OBGP has come to rest.</sub>
 </p>
@@ -95,7 +93,7 @@ experiment for the routers, and the result compares both sides case by case.
 <p align="center">
   <picture>
     <source srcset="assets/readme/simulator-dark.png" media="(prefers-color-scheme: dark)">
-    <img src="assets/readme/simulator-light.png" alt="DISAGREE in the simulator: r1 and r2 prefer each other's route, packets circle between them" width="640">
+    <img src="assets/readme/simulator-light.png" alt="DISAGREE in the simulator" width="640">
   </picture>
   <br><sub>DISAGREE in the simulator: r1 and r2 prefer each other's route, and packets circle between them.</sub>
 </p>

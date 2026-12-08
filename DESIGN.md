@@ -52,8 +52,7 @@ A withdrawn path sets the paths that contain its AS sequence aside instead of re
 valid path is left, the router sends the neighbors of those paths a route refresh (RFC 2918) behind its
 own withdrawal. A path comes back only with the neighbor's answer, so it is current. The router's own import policy, lost sessions and attribute-only updates prune
 nothing. An admitted path sent again with the same AS path, as a route refresh answer or with a new
-MED, keeps its place. One sent again unchanged, admitted, set aside or pruned in no table and while no
-table waits, is skipped before the decision: it changes no table and goes on to no one. *Code:* `Pruning` in `opera.go`, `opera_refresh.go` in `pkg/server`, `GOBGP_OPERA_PRUNING`.
+MED, keeps its place. *Code:* `Pruning` in `opera.go`, `opera_refresh.go` in `pkg/server`, `GOBGP_OPERA_PRUNING`.
 
 *Why:* hard pruning cannot tell a withdrawal caused by a neighbor's filter from a real one and loses
 routes behind import and export filters. Refresh pruning loses none there, nor does soft pruning, which
@@ -68,9 +67,9 @@ decision and with tables per neighbor no export policy per neighbor (`OperaRedun
 Route Refresh (RFC 7313) on both ends a request stays open until its answer ends, so a busy neighbor
 is not asked for its whole table again while the last answer is on its way. The end drops the
 routes the answer did not repeat. Neighbors without it, or with `GOBGP_OPERA_ENHANCED_REFRESH=off`, are
-asked every interval as before. The answer is stale while a withdrawal is still on
-its way to that neighbor. `GOBGP_OPERA_REFRESH_DELAY_S` (0 s, the lab compares 1 s) lets the first
-request wait for withdrawals elsewhere and brings the path back that much later.
+asked every interval. The answer is stale while a withdrawal is still on
+its way to that neighbor. `GOBGP_OPERA_REFRESH_DELAY_S` (0 s, the lab compares 1 s) lets every
+request wait at least that long for withdrawals elsewhere and brings the path back that much later.
 Neighbors without the route refresh capability get soft pruning. *Proof:* holds
 for rest and for loop freedom at rest. Loop freedom on the way does not hold, as for every mode.
 
@@ -94,8 +93,8 @@ tunnels to the exit, as with MPLS, the first router sends a packet to the border
 ### AS_SET and confederations
 
 An `AS_SET` is one hop of its members in ascending order. Members of a confederation count in the
-order after the AS path length and are hops for pruning. *Code:* `operaHops`, `confedHops` and
-`compareOperaPath` in `opera.go`, `GOBGP_OPERA_AS_SET=received` and `GOBGP_OPERA_CONFED=ignore` for
+order after the AS path length and are hops for pruning. *Code:* `operaHops` and
+`compareOperaPath` in `opera.go`, `IgnoreConfedHops`, `GOBGP_OPERA_AS_SET=received` and `GOBGP_OPERA_CONFED=ignore` for
 the paper's code. *Why:* the same paths compare alike however their sets were written. RFC 5065 leaves
 members out of the AS path length. Left out of the order too, a hop between members keeps a path as it
 was, and a member's withdrawal looks like one of the AS behind it: it prunes the direct path from that
@@ -162,7 +161,7 @@ filters a table per neighbor sends as the one table, message by message. With si
 routers can lose a route with a table per neighbor too: the table towards a sibling exports its worst
 path, a peer path, which the sibling may not pass to its provider.
 
-### Two options under test: refresh for stale paths, own paths out
+### Refresh for stale paths, own paths out
 
 Off by default, each a setting of gobgpd, a flag of `obgp-sim` and a lab mode. `GOBGP_OPERA_REFRESH_WAIT=suspect`
 (`-selective-refresh`, mode `obgp-rs`) lets refresh pruning wait only for the set-aside paths that may be
@@ -176,7 +175,7 @@ the worst path it can use, a backup through the router. *Code:* `operaWaits`, `o
 *Why:* after a link failure a router with a valid path set aside waited for a route refresh, and a
 neighbor whose table held only its own paths got nothing from the router. *Why not by default:* the
 backups the second option lets through are stale once the origin withdraws, and forwarding then loops
-on the way more often. The lab measures both before either becomes the default.
+on the way more often.
 
 *Proof:* outside, simulated.
 
@@ -193,13 +192,7 @@ variant `{mode: bgp, per_neighbor: true}`.
 *Why:* OBGP with a table per neighbor answers the same problem as NS-BGP. Both run in the same lab
 and simulator, so they compare on the same networks.
 
-*Forwarding:* NS-BGP sends a packet from a neighbor on the route it sent that neighbor, through a
-tunnel inside an AS, as its paper does. One FIB cannot. OBGP per neighbor forwards so as well, see
-[A table per neighbor](#a-table-per-neighbor). The lab reads next hops, not packets, so lab
-and simulator follow each packet together with the neighbor it came from. Inside an AS it goes to the
-border router towards the route's next AS, or to the origin if that is in the AS. The controller reads the route sent to each eBGP neighbor from the Adj-RIB-Out and its
-next hop from the held path, or from the path as sent where OBGP only set it aside. In a mixed mode the
-routers with one table forward on their best route, whoever sent the packet.
+*Forwarding:* by ingress, as OBGP per neighbor, see [A table per neighbor](#a-table-per-neighbor).
 *Code:* `walk` in `oracle.go`, `lab/forwarding.py`, `ingress` in `controller/app.py`.
 
 *Proof:* outside. NS-BGP's paper shows that it converges under conditions such as
@@ -251,15 +244,14 @@ AS. The paper's code loses more.
   peer's route before (RFC 4271).
 - **Withdrawals between reflectors:** when a new best route may not go to an iBGP neighbor, GoBGP
   withdrew the old one only if it was local or from eBGP. A reflector whose client's route went away
-  kept it at the other reflector, which kept its copy in turn: a route that no longer existed, in
-  Abilene until the link came back. The old route is now withdrawn whenever it was sent.
+  kept it at the other reflector, which kept its copy in turn: a route that no longer existed.
+  The old route is now withdrawn whenever it was sent.
   *Proof:* outside, iBGP is outside the model.
 - **Reflection between reflectors:** GoBGP set ORIGINATOR_ID and CLUSTER_LIST only towards clients
   and stripped them towards other reflectors. A client then got its own route back as someone
   else's, and with the withdrawal above each reflector preferred the other's copy, by router ID, so
   they took turns withdrawing. A client's route now carries both towards every iBGP neighbor (RFC
-  4456, 8 and 9). *Proof:* outside, as above. With both changes Abilene passed every check
-  in the lab.
+  4456, 8 and 9). *Proof:* outside, as above.
 - **Log level warn:** `-l warn` logs only warnings and errors, where GoBGP knew only info and debug.
   The lab starts gobgpd so: a line per session change of hundreds of routers burdened the node.
   *Proof:* holds, it changes no decision.
@@ -284,8 +276,8 @@ about lost routes, the last column does, for OBGP with refresh pruning (`obgp-rp
 | Feature | Works | Proof | What the simulator found |
 |---|---|---|---|
 | Local Preference, e.g. BAD GADGET | yes | holds | converges where BGP oscillates |
-| Import filters, route origin validation | yes | holds | none lost, hard pruning loses some |
-| Export filters towards one neighbor | yes | holds | none lost, hard pruning loses some |
+| Import filters, route origin validation | yes | holds | none lost |
+| Export filters towards one neighbor | yes | holds | none lost |
 | Prepending towards all neighbors | yes | holds | the same longer path for all, a step of the lab |
 | Prepending towards one neighbor | yes | simulated | none lost |
 | AS path poisoning | yes | holds | none lost |
@@ -293,7 +285,7 @@ about lost routes, the last column does, for OBGP with refresh pruning (`obgp-rp
 | Aggregates with an `AS_SET` | yes | simulated | none lost |
 | Link and session failures, withdrawals | yes | holds | none lost |
 | iBGP in a full mesh or through route reflectors, MED | yes | simulated | at rest no loop and one path per AS |
-| Graceful restart, soft reset, MRAI | yes | holds | steps of the lab, MRAI applied since this fork |
+| Graceful restart, soft reset, MRAI | yes | holds | steps of the lab |
 | IPv4 and IPv6 unicast, 4-byte ASNs | yes | holds | IPv6 and 2-byte speakers in unit tests |
 | Multipath | yes | holds | over admitted paths only |
 | Confederations | limited | simulated | rare losses |

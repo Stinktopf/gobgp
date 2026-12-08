@@ -5,7 +5,7 @@ GoBGP fork with OBGP (oscillation-free BGP) and a lab that measures it.
 ## Map
 
 - `internal/pkg/table/opera.go`: OBGP itself, `opera_neighbor.go` a table per eBGP neighbor. Its `GOBGP_OPERA_*`
-  settings and the lab modes (`obgp-rp`, `-sp`, `-hp`, `-np`, `-paper`, hybrid, random, `bgp-pn` for NS-BGP) are in docs/router.md.
+  settings and the lab modes (`obgp-rp`, `-sp`, `-hp`, `-np`, `-rs`, `-ro`, `-paper`, hybrid, random, `bgp-pn` for NS-BGP) are in docs/router.md.
 - `DESIGN.md`: every design decision, why, and whether the proof (LCN 2022, cited at the top of DESIGN.md) covers it. Update it with each new one.
   It also holds what the router supports, where the modes differ and the limitations in detail.
 - `docs/router.md` settings, modes, limitations, `docs/setup.md` operation and host sizes, `docs/evaluation.md` questions, runs, metrics, problems, statistics, threats, `docs/agents.md` agents and their limits, `docs/simulator.md`. The README stays short, each fact in one file only.
@@ -84,7 +84,7 @@ Paths below are relative to the repository root. The README starts inside `scrip
 - Usage is paid: no polling loops, monitors or subagents unless asked, read only what is needed, short answers.
 - Never move or rename files in `vis/`, it is linked from outside.
 - No secrets, host names or addresses in the repo.
-- Commit as agreed. Push the current branch only when asked.
+- Commit as agreed, with short imperative subjects. Push the current branch only when asked.
 - GitHub Actions: fast tests only, no minikube.
 
 ## Claims

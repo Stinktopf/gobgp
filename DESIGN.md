@@ -177,7 +177,8 @@ neighbor whose table held only its own paths got nothing from the router. *Why n
 backups the second option lets through are stale once the origin withdraws, and forwarding then loops
 on the way more often.
 
-*Proof:* outside, simulated.
+*Proof:* the second option is an export filter, which the proofs allow, the first outside, simulated.
+With the second under soft pruning, a neighbor keeps the backup through the router after a link failure.
 
 ### NS-BGP as the yardstick
 

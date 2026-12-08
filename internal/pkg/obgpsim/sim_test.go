@@ -1081,3 +1081,23 @@ func TestRefreshPruningForStalePathsKeepsARouteAfterALinkFailure(t *testing.T) {
 	assert.Equal(t, results[OBGPOwnPN].Holes, flagged[OBGPPN].Holes)
 	assert.Equal(t, results[OBGPOwnPN].Best, flagged[OBGPPN].Best)
 }
+
+// Proposition 2 of the proofs: router 2 admits 1's path before the origin's,
+// exports it and sends 1 nothing. When the link 0-1 fails, 1 has no route of
+// its own until 2's path arrives, though 1, 2, 0 exists throughout. Nobody
+// sends packets to 1, so no hole. BGP sent 1 the backup before.
+func TestALostLinkCanCostARouterItsOwnRouteThoughAPathRemains(t *testing.T) {
+	Transient = true
+	defer func() { Transient, PerNeighbor = false, false }()
+	inst := Instance{Routers: 3, Links: [][2]int{{0, 1}, {0, 2}, {1, 2}}, Seed: 3, Events: []Event{{After: 1 << 30, Kind: "down", From: 0, To: 1}}}
+	for _, pn := range []bool{false, true} {
+		PerNeighbor = pn
+		_, findings := Check(&inst, OBGP)
+		kinds := map[Mode][]string{}
+		for _, f := range findings {
+			kinds[f.Mode] = append(kinds[f.Mode], f.Kind)
+		}
+		assert.Equal(t, []string{"transient-lost"}, kinds[OBGP])
+		assert.Empty(t, kinds[BGP])
+	}
+}

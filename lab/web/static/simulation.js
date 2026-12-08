@@ -128,7 +128,7 @@
         }
         break;
       }
-      case "transient-hole": {
+      case "transient-hole": case "transient-lost": {
         const k = lost.findIndex((row) => row.some((g, i) => g && last.routers[i].best !== null));
         if (k >= 0) {
           const who = lost[k].map((g, i) => (g && last.routers[i].best !== null ? i : -1)).filter((i) => i >= 0);
@@ -169,7 +169,7 @@
       const gone = had[i] && r.best === null;
       if (r.best !== null) had[i] = true;
       if (finding.kind === "transient-blocked" && gone && r.waits) marks[k].push(i);
-      if (finding.kind === "transient-hole" && gone && last.routers[i].best !== null) marks[k].push(i);
+      if ((finding.kind === "transient-hole" || finding.kind === "transient-lost") && gone && last.routers[i].best !== null) marks[k].push(i);
     }));
     if (finding.kind.startsWith("transient-") || finding.kind === "loop") return marks;
     const changed = (k, i) => !same(steps[k].routers[i].best, steps[k - 1].routers[i].best) || steps[k].routers[i].forward !== steps[k - 1].routers[i].forward;
@@ -301,7 +301,7 @@
     switch (finding.kind) {
       case "unreachable": case "black-hole":
         return lacking([...hitOf(t.mode)].filter((h) => s.routers[h].best === null).slice(0, 1));
-      case "transient-hole": {
+      case "transient-hole": case "transient-lost": {
         // The routers that just lost their route, as analyse finds them.
         const before = at > 1 ? t.steps[at - 2] : null;
         const who = s.routers.map((r, i) => (r.best === null && before && before.routers[i].best !== null ? i : -1)).filter((i) => i >= 0);

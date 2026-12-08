@@ -11,7 +11,7 @@ import (
 // a path.
 type Finding struct {
 	Mode    Mode   `json:"mode"`
-	Kind    string `json:"kind"` // no-convergence, unreachable, loop, black-hole, leaked, forward-valley, transient-loop, transient-blocked, transient-hole, repeat-update, rest-states
+	Kind    string `json:"kind"` // no-convergence, unreachable, loop, black-hole, leaked, forward-valley, transient-loop, transient-blocked, transient-hole, transient-lost, repeat-update, rest-states
 	Routers []int  `json:"routers"`
 	Detail  string `json:"detail"`
 }
@@ -57,7 +57,10 @@ func Check(inst *Instance, modes ...Mode) (map[Mode]Result, []Finding) {
 			findings = append(findings, Finding{m, "transient-blocked", nil, fmt.Sprintf("after %d of %d messages some router had no route and waited for a route refresh", r.Blocked, r.Steps)})
 		}
 		if Transient && r.Holes > 0 {
-			findings = append(findings, Finding{m, "transient-hole", nil, fmt.Sprintf("after %d of %d messages some router had lost its route for a while", r.Holes, r.Steps)})
+			findings = append(findings, Finding{m, "transient-hole", nil, fmt.Sprintf("after %d of %d messages packets of some router ended at a router without a route", r.Holes, r.Steps)})
+		}
+		if Transient && r.Lost > 0 {
+			findings = append(findings, Finding{m, "transient-lost", nil, fmt.Sprintf("after %d of %d messages some router had lost its own route for a while", r.Lost, r.Steps)})
 		}
 		if Updates && !m.plain() && onlyAnnounced(inst, m) {
 			var repeated []int

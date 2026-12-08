@@ -315,7 +315,7 @@ def searches() -> list[dict]:
 
 
 KINDS = ("unreachable", "black-hole", "loop", "no-convergence", "leaked", "forward-valley", "inconsistent-export",
-         "transient-loop", "transient-blocked", "transient-hole", "repeat-update", "rest-states")
+         "transient-loop", "transient-blocked", "transient-hole", "transient-lost", "repeat-update", "rest-states")
 
 
 CLAIMED = ("no-convergence", "loop")  # what the proof rules out inside its model: no rest, loops at rest
@@ -618,7 +618,7 @@ def to_lab(search_id: str, case_id: int) -> str:
 # Per kind of deviation, the properties of a lab run that show it; a failed check of the case counts as well.
 SHOWN_BY = {"unreachable": ("reach",), "black-hole": ("holes", "holes-alone"), "loop": ("loops",),
             "no-convergence": ("rest-end", "rest-step", "rest-final"), "leaked": ("policy", "policy-alone"), "forward-valley": (), "inconsistent-export": (),
-            "transient-loop": ("loops-way",), "transient-blocked": ("blocked",), "transient-hole": ("holes-way",), "repeat-update": (), "rest-states": ()}
+            "transient-loop": ("loops-way",), "transient-blocked": ("blocked",), "transient-hole": ("holes-way",), "transient-lost": (), "repeat-update": (), "rest-states": ()}
 
 
 def played(search_id: str, case_id: int, kind: str) -> list[dict]:

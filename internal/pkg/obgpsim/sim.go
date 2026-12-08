@@ -434,10 +434,13 @@ type Result struct {
 	// a router without a route waited for a route refresh (Blocked, as a
 	// router of DUAL waits while it is active), or packets from a router that
 	// holds a route at the end ended at a router without one, by ingress
-	// where it keeps a table per neighbor (Holes). Counted only with Transient.
+	// where it keeps a table per neighbor (Holes), or a router that held a
+	// route before and holds one at the end had none itself, waiting or not
+	// (Lost), as the lab's lost_pair_s counts. Counted only with Transient.
 	Looped  int `json:"looped,omitempty"`
 	Blocked int `json:"blocked,omitempty"`
 	Holes   int `json:"holes,omitempty"`
+	Lost    int `json:"lost,omitempty"`
 	// Restless: the bounded events that came without rest, as a step of the
 	// lab that waited for rest in vain.
 	Restless int `json:"restless,omitempty"`
@@ -572,6 +575,7 @@ type network struct {
 	looped    int
 	waits     [][]int // per delivered message, the routers without a route that wait for a refresh
 	losses    [][]int // per delivered message, the routers whose packets end at a router without a route
+	gone      [][]int // per delivered message, the routers without a route that held one before
 	igp       [][]int // next hops inside an AS, for the costs now
 }
 
@@ -1143,17 +1147,20 @@ func (n *network) classify() {
 	if n.had == nil {
 		n.had = make([]bool, len(n.routers))
 	}
-	var waits []int
+	var waits, gone []int
 	for i := range n.routers {
 		if best := n.best(i); best != nil && !best.IsWithdraw {
 			n.had[i] = true
 			continue
 		}
+		if n.had[i] {
+			gone = append(gone, i)
+		}
 		if d := n.routers[i].dest; n.had[i] && d != nil && len(d.OperaWaiting()) > 0 {
 			waits = append(waits, i)
 		}
 	}
-	n.waits, n.losses = append(n.waits, waits), append(n.losses, losses)
+	n.waits, n.losses, n.gone = append(n.waits, waits), append(n.losses, losses), append(n.gone, gone)
 }
 
 // waiting counts the messages after which some router waited for a route
@@ -2101,7 +2108,7 @@ func (n *network) restart(r int, graceful bool) {
 func (n *network) result(converged bool, steps int) Result {
 	r := n.snapshot()
 	r.Converged, r.Steps, r.Checks, r.Transient = converged, steps, n.checks, n.transient
-	r.Looped, r.Blocked, r.Holes = n.looped, waiting(n.waits), passing(n.losses, r)
+	r.Looped, r.Blocked, r.Holes, r.Lost = n.looped, waiting(n.waits), passing(n.losses, r), passing(n.gone, r)
 	for s, c := range n.updates {
 		r.Updates = append(r.Updates, [3]int{s.from, s.to, c})
 	}

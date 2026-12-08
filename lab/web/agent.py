@@ -721,8 +721,8 @@ def predict(topology: str, scenario: str, tables: bool = False, seeds: int = 20)
     """What the simulator expects of a topology and scenario of the lab, per part as a result plays it (origin and life
     of a prefix, "" for one part) and per mode it can play: in how many of seeds orders of messages the routes came to
     rest, how often each expect failed and whether the scenario allows it, and in
-    how many orders it found loops, black holes or blocking on the way (transient-loop, transient-hole,
-    transient-blocked). With tables the OBGP modes keep a table per neighbor (-pn). One prefix, no timers. At most 100
+    how many orders it found loops, black holes, lost routes or blocking on the way (transient-loop, transient-hole,
+    transient-lost, transient-blocked). With tables the OBGP modes keep a table per neighbor (-pn). One prefix, no timers. At most 100
     orders and 10 minutes, at the lowest priority, refused while a result or a search runs."""
     if cluster.holder() or simulation.running():
         raise ValueError("A result or a search runs: the simulator would disturb it. Try again when status shows none.")

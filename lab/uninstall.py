@@ -13,7 +13,7 @@ from pathlib import Path
 TOOLS = {"minikube", "kubectl", "helm", "uv", "uvx"}
 SETTINGS_FILES = {
     "host.yaml", "lifecycle.json", "web.json", "initial-password", "tls.crt", "tls.key",
-    "notify.json", "cluster-policy.json", "serve.json", "serve.log", "serve.lock", "lifecycle.lock",
+    "notify.json", "notify-next.json", "notify-restart.json", "cluster-policy.json", "serve.json", "serve.log", "serve.lock", "lifecycle.lock",
     "gpu-seen", "web-stopped", "watch.log", "watch.json", "serve.log.1", "watch.log.1", "watch.path",
     "tokens.json", "zenodo.json", "analyse.lock", "agents.json", "agents.log", "groups.json", "pending.json", "cluster-busy",
     "host-history.jsonl", "host-history.tmp", "marks.lock",

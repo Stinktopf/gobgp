@@ -20,6 +20,12 @@ def result(state, **status):
                           "meta": {"commits": dict.fromkeys((v.name for v in e.variants), "be5fb3fb4db6")}})()
 
 
+def named(name, state, **status):
+    d = result(state, **status)
+    d.name = name
+    return d
+
+
 def test_problems_do_not_reveal_the_token(lab_files, monkeypatch):
     def fail(url, json, timeout):
         raise notify.requests.ConnectionError(f"cannot reach {url}")
@@ -80,7 +86,7 @@ def test_the_start_says_how_long_this_and_the_queue_take(lab_files, monkeypatch,
     assert new["description"].startswith(f"{Experiment.load(config.path('lab-smoke')).runs_total()} runs, ")  # before the runner wrote its status
     assert started["title"] == "r-1 started" and started["url"] == "https://lab.example.org/results/r-1" and "fields" not in started
     first, queue = started["description"].splitlines()
-    assert first.startswith("6 runs, about 1 h 00 min, until ") and queue.startswith("1 more in the queue, next r-2, about 1 h 00 min, all done around ")
+    assert first.startswith("6 runs, about 1 h 00 min, until ") and queue.startswith("1 more queued, next r-2, all done around ")
     # Discord shows the date and the reader's own time: an end tomorrow is not read as today.
     assert re.search(r"until <t:\d+:f>$", first) and re.search(r"all done around <t:\d+:f>$", queue)
     assert resumed["title"] == "r-1 resumed" and resumed["description"].startswith("2 of 6 runs done, 4 to go")
@@ -90,7 +96,7 @@ def test_the_start_says_how_long_this_and_the_queue_take(lab_files, monkeypatch,
     monkeypatch.setattr(estimate, "remaining_s", lambda d, past: d.name and 3600.0)
     with caplog.at_level("WARNING"):
         notify.result_started(type("D", (), {"name": "r-1", "status": {}, "experiment": Experiment.load(config.path("lab-smoke"))})())
-    assert posted.calls[-1]["embeds"][0]["description"].splitlines()[1] == "1 more in the queue, next sim:20261130083129902547"
+    assert posted.calls[-1]["embeds"][0]["description"].splitlines()[1] == "1 more queued, next sim:20261130083129902547"
     assert "no estimate" not in caplog.text
 
 
@@ -113,7 +119,7 @@ def test_the_end_says_how_the_runs_ended_and_what_went_wrong(lab_files, monkeypa
     notify.result_ended(result("stopped"))
     failed, finished, stopped = (call["embeds"][0] for call in posted.calls)
     assert posted.calls[0]["content"] == "@here" and failed["description"].splitlines()[0] == "the cluster is gone"
-    assert finished["description"] == "3 of 4 runs in 1 h 05 min\nDid not pass: 1 run not measured\n2 done, 1 did not come to rest" and "fields" not in finished
+    assert finished["description"] == "3 of 4 runs in 1 h 05 min\nDid not pass: 1 run not measured, 2 done, 1 did not come to rest" and "fields" not in finished
     assert posted.calls[1]["allowed_mentions"] == {"parse": []}
     assert "stopped by hand" in stopped["description"]
 
@@ -168,7 +174,7 @@ def test_a_notification_neither_stops_a_result_nor_hides_how_it_ended(lab_files,
     assert cluster.holder() is None
 
 
-def test_a_killed_web_server_is_told_apart(monkeypatch):
+def test_a_killed_web_server_is_told_apart(lab_files, monkeypatch):
     sent = []
     monkeypatch.setattr(notify, "send", lambda embed, **kw: sent.append(embed["description"]))
     notify.lab_restarted(reboot=False, waiting=[], error="GET /login", killed=True)
@@ -195,7 +201,7 @@ def test_the_run_counts_tell_runs_not_measured_apart(monkeypatch):
     runs = {keys[0]: "completed", keys[1]: "completed", keys[2]: "completed", keys[3]: "timeout"}
     d = type("D", (), {"statuses": lambda self: runs, "run": lambda self, k: {"events": []}})()
     monkeypatch.setattr(analysis, "run_summary", lambda d: {str(keys[0]): {"oscillates": 0, "settle_s": 1.0}, str(keys[1]): {"oscillates": 1}})
-    assert notify._statuses(d) == "1 done, 2 did not come to rest, 1 not measured"
+    assert notify._statuses(d) == "2 did not come to rest, 1 not measured"
 
 
 def test_the_run_counts_tell_predicted_failed_checks_apart(monkeypatch):
@@ -225,3 +231,61 @@ def test_a_broken_connection_says_the_notification_may_have_arrived(monkeypatch)
     monkeypatch.setattr(requests, "post", broken)
     assert notify.send({"title": "t"}, settings={"discord": "https://example.invalid/x"}) == [
         "Discord did not answer (ConnectionError), the notification may have arrived"]
+
+
+def test_an_end_names_the_next_result_whose_start_stays_quiet(lab_files, monkeypatch):
+    from lab import estimate, results
+
+    notify.save({"discord": "https://discord.com/api/webhooks/1/abc"})
+    posted = Posted()
+    monkeypatch.setattr(notify.requests, "post", posted)
+    monkeypatch.setattr(estimate, "history", dict)
+    monkeypatch.setattr(estimate, "remaining_s", lambda d, past: 3600.0)
+    monkeypatch.setattr(results, "queued", lambda: ["r-1", "r-2", "r-3"])
+    monkeypatch.setattr(results.Dataset, "find", staticmethod(lambda name: named(name, "queued", total=6)))
+    for name in ("_statuses", "_verdict", "_host_limit", "_properties"):
+        monkeypatch.setattr(notify, name, lambda d: None)
+    monkeypatch.setattr(notify, "_failed_checks", lambda d, e: None)
+    notify.result_ended(result("finished"))
+    lines = posted.calls[0]["embeds"][0]["description"].splitlines()
+    assert re.fullmatch(r"Next: r-2, 6 runs, until <t:\d+:f>", lines[1])
+    assert re.fullmatch(r"1 more queued, all done around <t:\d+:f>", lines[2])
+    started = named("r-2", "running", done=0, total=6)
+    notify.result_started(started)
+    assert len(posted.calls) == 1  # told with the end before it
+    notify.result_started(started)
+    assert len(posted.calls) == 2  # a later start of it is told again
+
+
+def test_a_pause_by_hand_is_not_told(lab_files, monkeypatch):
+    from lab import results
+
+    notify.save({"discord": "https://discord.com/api/webhooks/1/abc"})
+    posted = Posted()
+    monkeypatch.setattr(notify.requests, "post", posted)
+    monkeypatch.setattr(results, "queued", list)
+    monkeypatch.setattr(notify, "_remaining", lambda *a: None)
+    for name in ("_statuses", "_verdict", "_host_limit", "_properties"):
+        monkeypatch.setattr(notify, name, lambda d: None)
+    monkeypatch.setattr(notify, "_failed_checks", lambda d, e: None)
+    for cause in ("the queue was paused", "r-9 was put first"):
+        d = result("interrupted")
+        d.meta = {"interruptions": [{"cause": cause}]}
+        notify.result_ended(d)
+        d.status["state"] = "running"
+        notify.result_started(d)
+    assert not posted.calls
+    d = result("interrupted")
+    d.meta = {"interruptions": [{"cause": "Less than 10 GB free on the disk."}]}
+    notify.result_ended(d)
+    assert "Interrupted: Less than 10 GB free" in posted.calls[0]["embeds"][0]["description"]
+
+
+def test_a_reboot_with_nothing_queued_and_a_repeat_are_not_told(lab_files, monkeypatch):
+    sent = []
+    monkeypatch.setattr(notify, "send", lambda embed, **kw: sent.append(embed["description"]))
+    notify.lab_restarted(reboot=True, waiting=[])
+    assert not sent
+    notify.lab_restarted(reboot=True, waiting=["t-a"])
+    notify.lab_restarted(reboot=True, waiting=["t-a"])
+    assert len(sent) == 1 and "resumes t-a" in sent[0]

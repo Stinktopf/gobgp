@@ -618,7 +618,7 @@ def test_start_after_a_give_up_watches_again(watched):
     assert "gave_up" not in history and history["all_clear"] and history["restarts"] == []
 
 
-def test_discord_says_how_to_start_the_lab_again(monkeypatch):
+def test_discord_says_how_to_start_the_lab_again(lab_files, monkeypatch):
     from lab import notify
 
     sent = []

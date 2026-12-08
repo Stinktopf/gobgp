@@ -1,6 +1,8 @@
 """Discord messages: a result starts, resumes or ends (finished, failed or
 stopped, with its verdict), a search of the simulator ends, the lab
 restarts, or its watchdog gives up and later gives the all clear.
+An end names the next result, whose start then stays quiet. Pauses a
+person made and reboots with nothing queued are not told.
 
 Sent to a Discord webhook, as configured in the settings of the web
 interface or with `lab notify`, in ~/.config/obgp-lab/notify.json:
@@ -30,6 +32,8 @@ WEBHOOK = re.compile(r"https://(?:ptb\.|canary\.)?discord(?:app)?\.com/api/webho
 # The colors of the states in the interface: emerald, rose and amber.
 COLORS = {"finished": 0x059669, "failed": 0xE11D48, "stopped": 0xD97706, "interrupted": 0xD97706}
 STARTED = 0x1E3765  # U of T Blue
+BY_HAND = re.compile(r"^the queue was paused$| was put first$")  # interruptions a person caused: not told
+HANDOVER_S = 15 * 60  # a start this soon after the end that named it as next is not told again
 
 
 def file():
@@ -108,6 +112,8 @@ def result_started(dataset) -> None:
         return
     from . import estimate
 
+    if _handed_over(dataset.name) or _by_hand(dataset):
+        return
     s = dataset.status
     # A new result has no status yet: the runner writes it once it starts.
     from .cluster import fit
@@ -118,8 +124,7 @@ def result_started(dataset) -> None:
     lines = [f"{done} of {total} runs done, {total - done} to go" if done else f"{total} runs"]
     if left:
         lines[0] += f", about {_duration(left)}, until {_at(left)}"
-    if queue := _queue(dataset, left or 0, past):
-        lines.append(queue)
+    lines += _queue(dataset, left or 0, past)
     embed = {"title": f"{dataset.name} {'resumed' if done else 'started'}", "color": STARTED, "description": "\n".join(lines)}
     if lab := load().get("lab"):
         embed["url"] = f"{lab.rstrip('/')}/results/{dataset.name}"
@@ -150,30 +155,86 @@ def _at(seconds: float) -> str:
     return f"<t:{int(time.time() + seconds)}:f>"
 
 
-def _queue(dataset, before: float, past) -> str | None:
-    """The results waiting behind this one: how many, how long, and when
-    the last is likely done, after before seconds of this one."""
+def _queue(dataset, before: float, past, ending: bool = False) -> list[str]:
+    """The results waiting behind this one, after before seconds of it. At an
+    end, the next one on its own line, as its start is not told again."""
     from . import estimate
     from .results import Dataset, queued
 
     rest = [n for n in queued() if n != dataset.name]
     if not rest:
-        return None
-    total = 0.0
+        return []
+    times = []
     for name in rest:
         # A search of the simulator waits in the queue too, without a result to estimate: counted, not timed.
-        if (waiting := Dataset.find(name)) is None:
-            continue
+        waiting = Dataset.find(name)
         try:
-            total += _remaining(waiting, estimate, past) or 0
+            times.append(_remaining(waiting, estimate, past) or 0 if waiting is not None else 0)
         except (OSError, ValueError, KeyError):
-            pass
-    more = f"{len(rest)} more in the queue, next {rest[0]}"
-    return f"{more}, about {_duration(total)}, all done around {_at(before + total)}" if total else more
+            times.append(0)
+    lines = []
+    if ending:
+        nxt, first = rest.pop(0), times[0]
+        line = f"Next: {nxt}"
+        if (found := Dataset.find(nxt)) is not None:
+            if runs := _runs_total(found):
+                line += f", {runs} runs"
+            if first:
+                line += f", until {_at(before + first)}"
+            _hand_over(nxt)
+        lines.append(line)
+    if rest:
+        total = sum(times)
+        more = f"{len(rest)} more queued" + ("" if ending else f", next {rest[0]}")
+        lines.append(f"{more}, all done around {_at(before + total)}" if total else more)
+    return lines
+
+
+def _runs_total(dataset) -> int | None:
+    try:
+        from .cluster import fit
+
+        return dataset.status.get("total") or dataset.experiment.runs_total(fit(dataset.experiment).skipped)
+    except Exception:  # noqa: BLE001  the message goes out without the count
+        return None
+
+
+def _handover_file():
+    return config.SETTINGS / "notify-next.json"
+
+
+def _hand_over(name: str) -> None:
+    """Notes that an end named this result as next, so that its start stays quiet."""
+    try:
+        _handover_file().parent.mkdir(parents=True, exist_ok=True)
+        _handover_file().write_text(json.dumps({"name": name, "at": time.time()}))
+    except OSError as error:
+        log.warning("no handover note: %s", error)
+
+
+def _handed_over(name: str) -> bool:
+    try:
+        note = json.loads(_handover_file().read_text())
+    except (OSError, ValueError):
+        return False
+    if note.get("name") != name:
+        return False
+    _handover_file().unlink(missing_ok=True)
+    return time.time() - note.get("at", 0) < HANDOVER_S
+
+
+def _by_hand(dataset) -> bool:
+    """Whether a person caused the last interruption, with a pause or by putting another result first."""
+    meta = getattr(dataset, "meta", None) or {}
+    cause = (meta.get("interruptions") or [{}])[-1].get("cause") or ""
+    return bool(BY_HAND.search(cause))
 
 
 def lab_restarted(reboot: bool, waiting: list[str], error: str | None = None, killed: bool = False) -> None:
-    """Tells that the watchdog started the lab again, why, and what it does now."""
+    """Tells that the watchdog started the lab again, why, and what it does now.
+    A reboot with nothing queued is not told, nor the same message again within HANDOVER_S."""
+    if reboot and not waiting:
+        return
     text = (f"{platform.node()} rebooted. " if reboot else "The web server was killed without a word, from outside or for its memory. "
             if killed else "The web server had ended. ") + "The watchdog started it again"
     if waiting:
@@ -181,7 +242,19 @@ def lab_restarted(reboot: bool, waiting: list[str], error: str | None = None, ki
     else:
         text += ". Nothing was queued."
     fields = [{"name": "Last log line", "value": f"`{error}`"}] if error else []
+    told = config.SETTINGS / "notify-restart.json"
+    try:
+        last = json.loads(told.read_text())
+        if last.get("text") == text and time.time() - last.get("at", 0) < HANDOVER_S:
+            return
+    except (OSError, ValueError):
+        pass
     send({"title": "Lab started again", "description": text, "color": COLORS["stopped"], "fields": fields})
+    try:
+        told.parent.mkdir(parents=True, exist_ok=True)
+        told.write_text(json.dumps({"text": text, "at": time.time()}))
+    except OSError as error:
+        log.warning("no note of the restart message: %s", error)
 
 
 def watchdog_gave_up(reason: str, error: str) -> None:
@@ -205,7 +278,7 @@ def result_ended(dataset) -> None:
         return
     s = dataset.status
     state = s.get("state")
-    if state not in COLORS:
+    if state not in COLORS or state == "interrupted" and _by_hand(dataset):
         return
     done, total = s.get("done", 0), s.get("total", 0)
     lines = []
@@ -223,10 +296,8 @@ def result_ended(dataset) -> None:
                                                       "interrupted": ", it goes on by itself"}.get(state, ""))
     if state == "interrupted" and (why := (dataset.meta.get("interruptions") or [{}])[-1].get("cause")):
         lines.append(f"Interrupted: {why}")
-    if v := _verdict(dataset):
-        lines.append(v)
-    if runs := _statuses(dataset):
-        lines.append(runs)
+    if verdict := ", ".join(filter(None, (_verdict(dataset), _statuses(dataset)))):
+        lines.append(verdict)
     try:
         e = dataset.experiment
     except (ValueError, KeyError):
@@ -237,8 +308,8 @@ def result_ended(dataset) -> None:
         lines.append(f"Broken properties, not predicted: {broken}")
     if limit := _host_limit(dataset):
         lines.append(f"Host at its limit: {limit}")
-    if queue := _queue(dataset, 0, _past()):
-        lines.append(queue)
+    if state != "interrupted":  # an interruption pauses the queue: nothing follows until it resumes
+        lines += _queue(dataset, 0, _past(), ending=True)
     embed = {"title": f"{dataset.name} {state}", "color": COLORS[state], "description": "\n".join(lines)[:4000]}
     if lab := load().get("lab"):
         embed["url"] = f"{lab.rstrip('/')}/results/{dataset.name}"
@@ -295,7 +366,7 @@ def search_ended(entry: dict) -> None:
 
 
 def _statuses(dataset) -> str | None:
-    """How the runs ended, as the run grid marks them, only what occurred."""
+    """How the runs ended, as the run grid marks them, only what occurred and went other than planned."""
     from . import analysis
 
     try:
@@ -317,7 +388,8 @@ def _statuses(dataset) -> str | None:
             count["failed a check" if seen else "failed a check as predicted"] += 1
         elif status == "error":
             count["ended in an error"] += 1
-    return ", ".join(f"{n} {what}" for what, n in count.items() if n) or None
+    # Runs that came to rest are the rule: the count of all runs says them already.
+    return ", ".join(f"{n} {what}" for what, n in count.items() if n and what != "done") or None
 
 
 def _duration(seconds: float) -> str:

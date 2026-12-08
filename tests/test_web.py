@@ -291,7 +291,7 @@ def test_run_all_queues_the_checks_first_and_leaves_out_what_does_not_fit(client
     queued = []
     monkeypatch.setattr(web.jobs, "enqueue", queued.append)
     page = client.get("/experiments").text
-    assert "Run all" in page and re.search(r"3 experiments and \d+ topologies left out", page)  # internet-dfz, -scale, performance-scale, germany50 and more
+    assert "Run all" in page and re.search(r"4 experiments and \d+ topologies left out", page)  # internet-dfz, -scale, performance-scale, upstream-compare, germany50 and more
     assert client.post("/experiments/run-all", follow_redirects=False).status_code == 303
     names = [q.rsplit("-", 2)[0] for q in queued]
     assert names[:2] == ["lab-smoke", "lab-calibration"]

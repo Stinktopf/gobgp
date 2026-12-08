@@ -13,7 +13,7 @@ One experiment per question.
 | Does OBGP with a table per neighbor on a share of the routers stop oscillation? | [`behaviour-deployment`](../experiments/behaviour-deployment.yaml) |
 | Does it still converge, and how fast, with an MRAI of 30 s? | [`behaviour-mrai`](../experiments/behaviour-mrai.yaml) |
 | Does it come to rest after failures? | [`behaviour-failures`](../experiments/behaviour-failures.yaml) |
-| Do Gao-Rexford policies hold, also in partial deployment, and does every router keep what BGP reaches? | [`semantics-gao-rexford`](../experiments/semantics-gao-rexford.yaml) |
+| Do Gao-Rexford policies hold, and does every router keep what BGP reaches? | [`semantics-gao-rexford`](../experiments/semantics-gao-rexford.yaml) |
 | Does it keep BGP's semantics in the cases of the Go tests? | [`semantics-adversarial`](../experiments/semantics-adversarial.yaml) |
 | Where does it fail outside its model or inside an AS? | [`semantics-limits`](../experiments/semantics-limits.yaml) |
 | Does it scale to 128 networks of the Internet's core? | [`internet-scale`](../experiments/internet-scale.yaml) |

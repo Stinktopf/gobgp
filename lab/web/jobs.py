@@ -211,8 +211,9 @@ class Jobs:
             names = [active.name] + names
         for name in reversed(names):  # the running one last, so that none of the others starts
             self.stop(name)
-        pause_file().unlink(missing_ok=True)
-        next_file().unlink(missing_ok=True)
+        with self.lock:
+            pause_file().unlink(missing_ok=True)
+            next_file().unlink(missing_ok=True)
 
     def active(self) -> Dataset | None:
         """The dataset that is running right now, started here or on the command line."""
@@ -288,7 +289,8 @@ class Jobs:
     def _step(self) -> None:
         gpu_waiting = self.gpu_wait_s() > 0
         # A search of the simulator holds the queue as a result does, also when started before a restart of the web server.
-        if self.active() or cluster.holder() or (self.worker and self.worker.poll() is None) or simulation.running() or self.answering():
+        # A worker that runs a result, or a result that holds the cluster: what active() looks at.
+        if cluster.holder() or (self.worker and self.worker.poll() is None) or simulation.running() or self.answering():
             return
         self._ended()
         if self.handing_over():  # the running result ended its run: the one put first starts. supervise holds the lock
@@ -308,8 +310,8 @@ class Jobs:
                 with open(dataset.path / "again.log", "a") as out:
                     self.worker = subprocess.Popen([sys.executable, "-m", "lab.cli", "simulate", "again", dataset.name],
                                                    stdout=out, stderr=subprocess.STDOUT, start_new_session=True)
-                if self.worker:  # its process, so that a restart of the web server finds it before it writes its own
-                    simulate.again_changed(dataset, pid=self.worker.pid, born=simulation._born(self.worker.pid))
+                # Its process, so that a restart of the web server finds it before it writes its own.
+                simulate.again_changed(dataset, pid=self.worker.pid, born=host.process_start(self.worker.pid))
                 return
             if name.startswith("sim:"):
                 try:

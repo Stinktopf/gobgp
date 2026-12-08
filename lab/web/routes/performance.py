@@ -149,12 +149,6 @@ def flame(mine: dict, base: dict | None, focus: list[str], aa: dict | None = Non
     return {"boxes": [root, *boxes], "depth": deepest + 1, "focus": focus, "total": total / n}
 
 
-@router.get("/performance")
-def old_address(request: Request):
-    """The area's former address."""
-    return RedirectResponse(f"/benchmark?{request.url.query}" if request.url.query else "/benchmark", status_code=301)
-
-
 def answer(cells: list[dict], benchmark) -> str:
     """The page's answer in one sentence: the verdicts and in how many modes."""
     if not cells:

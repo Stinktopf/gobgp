@@ -96,23 +96,6 @@ def test_only_recorded_unchanged_packages_are_removed(monkeypatch):
     assert not kept
 
 
-def test_service_configuration_is_restored_only_when_unchanged(installation, monkeypatch):
-    _, _, base = installation
-    target = base / "service.conf"
-    monkeypatch.setattr(uninstall, "SYSTEMD", target)
-    target.write_text("original")
-    uninstall.before_service_change(base)
-    target.write_text("lab configuration")
-    uninstall.record(base, f"sha256 {uninstall.digest(target)} {target}")
-    commands, kept = [], []
-    uninstall.undo_service(uninstall.inventory(base), base, commands.append, kept)
-    assert commands[0] == ["cp", "--", str(base / "systemd.before"), str(target)]
-    assert (base / "systemd.before").read_text() == "original"
-    target.write_text("administrator changed it")
-    uninstall.undo_service(uninstall.inventory(base), base, no_sudo, kept)
-    assert "changed since setup" in kept[0]
-
-
 def test_repeat_uninstall_after_environment_removal(tmp_path, monkeypatch):
     from pathlib import Path
     root = tmp_path / "repo"

@@ -515,9 +515,6 @@ class _Play:
         if hi + self.bgp.connect_retry > first:
             self.problems.append(f"{where}: the session {x}-{y} may come back before or after its stale routes expire")
 
-    def links_of(self, router: str) -> list[tuple[str, str]]:
-        return [tuple(sorted((router, n["name"]))) for n in self.routers[router].get("neighbors", [])]
-
     def act(self, kind: str, a, rng, where: str) -> None:
         if kind == "announce":
             if a.router != "origins":
@@ -539,7 +536,7 @@ class _Play:
                 return
             if kind == "up" and not routers and not links:
                 links = sorted(self.down)  # everything
-            links = sorted(set(links) | {link for r in routers for link in self.links_of(r)})
+            links = sorted(set(links) | {link for r in routers for link in topologies.links_of(self.routers, r)})
             links = [link for link in links if (link in self.down) == (kind == "up")]  # only what changes
             silent = kind == "down" and a.mode != "session" and self.graceful  # found by the hold timer: stale routes
             # The links of one step change in an order the lab does not control, sessions come back in any order.
@@ -1155,9 +1152,9 @@ def predict_again(dataset) -> dict:
     how far it is to the result's again.json, at most once a second."""
     if dataset.status.get("state") in ("running", "queued"):
         raise ValueError(f"{dataset.name} runs or waits: it keeps the predictions it began with")
-    from .simulation import _born
+    from .host import process_start
 
-    again_changed(dataset, state="running", pid=os.getpid(), born=_born(os.getpid()), groups=[], phase="every cell",
+    again_changed(dataset, state="running", pid=os.getpid(), born=process_start(os.getpid()), groups=[], phase="every cell",
                   done=0, total=0, timed_out=[], error=None, started=time.time())
     written = [0.0]
 
@@ -1167,7 +1164,7 @@ def predict_again(dataset) -> dict:
             again_changed(dataset, done=done, total=total)
 
     def started(pid: int) -> None:  # the simulators' process groups, stopped with the worker
-        again_changed(dataset, groups=[*(again(dataset) or {}).get("groups", []), [pid, _born(pid)]][-16:])
+        again_changed(dataset, groups=[*(again(dataset) or {}).get("groups", []), [pid, process_start(pid)]][-16:])
 
     try:
         found = predictions(dataset.experiment, guest=True, progress=told, started=started)

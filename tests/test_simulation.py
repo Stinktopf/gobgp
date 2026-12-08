@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from lab import simulate, simulation
+from lab import host, simulate, simulation
 from lab.web import tokens
 
 EXAMPLE = {"instance": {"family": "gao-rexford", "routers": 4, "origin": 0, "links": [[0, 1], [0, 2], [1, 2], [1, 3]],
@@ -177,7 +177,7 @@ def test_a_search_waits_for_an_experiment_and_an_experiment_for_a_search(lab_fil
     started = []
     monkeypatch.setattr("lab.web.jobs.subprocess.Popen", lambda args, **k: started.append(args) or SimpleNamespace(poll=lambda: None, args=args))
     search_id = simulation.start()
-    monkeypatch.setattr(jobs, "active", lambda: SimpleNamespace(name="r1"))
+    monkeypatch.setattr("lab.web.jobs.cluster.holder", lambda: "r1")
     jobs._step()
     assert started == []  # an experiment runs: the search waits
     monkeypatch.setattr(jobs, "active", lambda: None)
@@ -333,7 +333,7 @@ def test_a_link_down_a_filter_set_by_an_event_and_an_offer_through_its_own_as_ar
 def test_a_running_search_shows_how_far_it_is(client, lab_files):
     search_id = simulation.start()
     assert "Queued" in client.get(f"/simulation/{search_id}/state").text
-    simulation._update(search_id, state="running", progress=0.25, began="2026-01-01T00:00:00+00:00", pid=os.getpid(), born=simulation._born(os.getpid()))
+    simulation._update(search_id, state="running", progress=0.25, began="2026-01-01T00:00:00+00:00", pid=os.getpid(), born=host.process_start(os.getpid()))
     shown = client.get(f"/simulation/{search_id}/state").text
     assert "25 %" in shown and "left" in shown
     simulation._update(search_id, state="done")
@@ -390,14 +390,14 @@ def test_a_worker_that_keeps_dying_fails_its_search_and_a_stop_outlasts_progress
     assert simulation.search(third)["deaths"] == 1 and simulation.search(third)["state"] == "queued"
     # A pause requeues the search, its worker ends on purpose: no death.
     fourth = simulation.start()
-    simulation._update(fourth, state="running", pid=4245, born=simulation._born(os.getpid()))
+    simulation._update(fourth, state="running", pid=4245, born=host.process_start(os.getpid()))
     simulation.requeue(fourth)
     jobs.worker = SimpleNamespace(poll=lambda: 1, returncode=-15, pid=4245, args=["python", "-m", "lab.cli", "simulate", "resume", fourth])
     jobs._ended()
     assert simulation.search(fourth).get("deaths", 0) == 0 and simulation.search(fourth)["state"] == "queued"
     # Progress after a stop does not bring the search back.
     simulation._update(other, state="queued")
-    simulation._update(other, state="running", pid=os.getpid(), born=simulation._born(os.getpid()))
+    simulation._update(other, state="running", pid=os.getpid(), born=host.process_start(os.getpid()))
     simulation.stop(other)
     simulation._update(other, progress=0.5)  # the worker still reports: the search stays gone
     assert other not in [s["id"] for s in simulation.searches()] and simulation.queue_name(other) not in queued()
@@ -458,7 +458,7 @@ def test_the_dock_shows_a_search_as_a_search_and_needs_no_cluster(client, lab_fi
     assert "Simulator search" in dock and f"/simulation?search={search_id}" in dock
     assert "sim:" + search_id not in dock.replace(f'data-name="sim:{search_id}"', "").replace(f'data-job="sim:{search_id}"', "")
     assert "Cluster switched off" not in dock  # no result waits for it
-    simulation._update(search_id, state="running", progress=0.5, began="2026-01-01T00:00:00+00:00", pid=os.getpid(), born=simulation._born(os.getpid()))
+    simulation._update(search_id, state="running", progress=0.5, began="2026-01-01T00:00:00+00:00", pid=os.getpid(), born=host.process_start(os.getpid()))
     dock = client.get("/partials/dock").text
     assert "50 %" in dock and f"/simulation/{search_id}/stop" in dock
 

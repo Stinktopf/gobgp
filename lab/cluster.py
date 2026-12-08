@@ -12,7 +12,6 @@ import platform
 import re
 import select
 import shutil
-import signal
 import socket
 import subprocess
 import tempfile
@@ -84,10 +83,9 @@ class HostLimit(LabError):
 
 # The kernel keeps one neighbor (ARP) table for all containers of the host. Each router holds an entry for
 # every BGP neighbor. When the table is full, the kernel drops packets, even those of the node's own
-# Kubernetes API on 127.0.0.1. Setup raises its limits to NEIGH_WANT (gc_thresh1, 2, 3), never lowering one.
+# Kubernetes API on 127.0.0.1. Setup raises its limits (gc_thresh1, 2, 3, see bootstrap.sh), never lowering one.
 NEIGH = Path("/proc/sys/net/ipv4/neigh/default")
 NEIGH_STAT = Path("/proc/net/stat/arp_cache")
-NEIGH_WANT = (8192, 32768, 65536)
 NEIGH_LOW = 16384  # a gc_thresh3 below this is low for the large topologies
 NEIGH_SPARE = 0.1  # of gc_thresh3, kept free for the host's other containers
 

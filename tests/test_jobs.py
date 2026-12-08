@@ -420,12 +420,13 @@ def test_the_simulator_s_new_answer_runs_first_in_the_queue_alone_and_can_be_sto
     import subprocess
     import sys
 
-    from lab import cluster, host, simulate, simulation
+    from lab import cluster, host, simulate
 
     monkeypatch.setattr(cluster, "holding", lambda: None)
     monkeypatch.setattr(host, "low_disk", lambda path: None)
     started, popen = [], subprocess.Popen
-    monkeypatch.setattr(J.subprocess, "Popen", lambda args, **kw: started.append(args[-3:]))
+    from types import SimpleNamespace
+    monkeypatch.setattr(J.subprocess, "Popen", lambda args, **kw: started.append(args[-3:]) or SimpleNamespace(pid=os.getpid(), poll=lambda: 0, args=args))
     done = waiting_result("t-done")
     done.write_status({"state": "finished"})
     waiting_result("t-b")
@@ -439,7 +440,7 @@ def test_the_simulator_s_new_answer_runs_first_in_the_queue_alone_and_can_be_sto
     jobs._step()
     assert started == [["simulate", "again", "t-done"]]
     # While its worker plays, nothing else starts, and it is no result running on the cluster.
-    simulate.again_changed(done, state="running", pid=os.getpid(), born=simulation._born(os.getpid()), groups=[])
+    simulate.again_changed(done, state="running", pid=os.getpid(), born=host.process_start(os.getpid()), groups=[])
     assert jobs.answering().name == "t-done" and jobs.active() is None
     jobs._step()
     assert len(started) == 1

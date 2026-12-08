@@ -23,7 +23,7 @@ from ...problems import grouped as problem_groups
 from ...problems import look as problems_look
 from ...problems import of as problems_of
 from ...problems import prediction as problems_prediction
-from ...results import PRIVATE, Dataset, RunKey, folder_size, storage
+from ...results import Dataset, RunKey, folder_size, storage
 from ..common import (
     METRICS,
     back,
@@ -46,9 +46,6 @@ router = APIRouter()
 # From what ran to the numbers, over time, a single run, and how it was set up.
 TABS = {"runs": "Runs", "table": "Table", "charts": "Charts", "replay": "Replay", "quality": "Quality", "details": "Details"}
 HOTSPOTS = 15  # functions the Benchmark area lists of a variant
-
-
-OLD_TABS = {"overview": "table", "performance": "runs"}  # links from before, a result's performance is in the Benchmark area
 
 
 SERIES_CACHE: dict = {}  # (result, topology, scenario, done runs) -> series of every variant
@@ -435,7 +432,6 @@ def results_compare(request: Request, a: str, b: str, topology: str = "", metric
 @router.get("/results/{name}", response_class=HTMLResponse)
 def result(request: Request, name: str, tab: str = "runs", metric: str = "",
            topology: str = "", scenario: str = "", error: str = "", variant: str = ""):
-    tab = OLD_TABS.get(tab, tab)
     tab = tab if tab in TABS else "runs"
     dataset = find(name)
     # The simulator answers again: judged anew once it answered, the page waits for it as for the analysis.
@@ -489,7 +485,6 @@ def result_header(request: Request, name: str):
 @router.get("/results/{name}/partials/{tab}", response_class=HTMLResponse)
 def result_partial(request: Request, name: str, tab: str, metric: str = "",
                    topology: str = "", scenario: str = "", variant: str = ""):
-    tab = OLD_TABS.get(tab, tab)
     if tab not in TABS:
         raise HTTPException(404)
     if not (dataset := Dataset.find(name)):

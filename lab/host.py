@@ -153,6 +153,24 @@ SCAN_S = 10.0  # all of /proc is read this often, the known processes of the lab
 _scanned = -SCAN_S
 
 
+def process_stat(pid: int | None) -> list[str] | None:
+    """The fields of /proc/<pid>/stat after the command, its state first, None where there is no such process."""
+    try:
+        with open(f"/proc/{pid}/stat") as f:
+            return f.read().rsplit(")", 1)[1].split()
+    except (OSError, IndexError):
+        return None
+
+
+def process_start(pid: int | None) -> int | None:
+    """When a process started, in clock ticks since boot: with its pid it names
+    the process, also once the pid is taken by a later one."""
+    try:
+        return int(process_stat(pid)[19])
+    except (TypeError, IndexError, ValueError):
+        return None
+
+
 def own_processes() -> dict[tuple[int, int], tuple[float, float]] | None:
     """The processes of the lab outside the cluster, by pid and start: CPU
     seconds so far and resident MiB. None where /proc cannot be read. A
@@ -172,10 +190,9 @@ def own_processes() -> dict[tuple[int, int], tuple[float, float]] | None:
     out, seen = {}, set()
     for pid in pids:
         try:
-            with open(f"/proc/{pid}/stat") as f:
-                fields = f.read().rsplit(")", 1)[1].split()
+            fields = process_stat(pid)
             key = (pid, int(fields[19]))
-        except (OSError, IndexError, ValueError):
+        except (TypeError, IndexError, ValueError):
             continue
         seen.add(key)
         if key not in _marked:  # an environment does not change: read once

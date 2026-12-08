@@ -29,6 +29,7 @@ from .config import Cluster as Resources
 from .config import Experiment
 from .results import COUNTERS, SAMPLE_FIELDS, STOP_FILE, Dataset, RunKey, now, pause_file
 from .scenario import Network, Step
+from .topology import links_of
 
 log = logging.getLogger("lab")
 ATTEMPTS = 3
@@ -1240,9 +1241,6 @@ class Run:
 
     # Failures
 
-    def links_of(self, router: str) -> list[tuple[str, str]]:
-        return [tuple(sorted((router, n["name"]))) for n in self.network.routers[router].get("neighbors", [])]
-
     def fail_link(self, a: str, b: str, mode: str) -> None:
         # session: one end closes the session with a notification.
         # cut: both ends silently drop the other's packets.
@@ -1261,7 +1259,7 @@ class Run:
                 self.routers.post(r, "/daemon/stop")
                 self.stopped.add(r)
             else:                    # the router is isolated silently
-                links += self.links_of(r)
+                links += links_of(self.network.routers, r)
         for a, b in sorted(set(links)):
             self.fail_link(a, b, d.mode)
         if d.mode != "session":
@@ -1271,7 +1269,7 @@ class Run:
     def do_degrade(self, d: scenario.Degrade, position: tuple) -> None:
         at = self.sampler.now()
         routers, links = self.network.targets("degrade", d, self.random(position))
-        links = sorted(set(links + [link for r in routers for link in self.links_of(r)]))
+        links = sorted(set(links + [link for r in routers for link in links_of(self.network.routers, r)]))
         body = {"delay_ms": d.delay_ms, "jitter_ms": d.jitter_ms, "loss_pct": d.loss_pct}
         for a, b in links:
             for router, peer in ((a, b), (b, a)):
@@ -1285,7 +1283,7 @@ class Run:
         if not routers and not links:  # everything
             routers, links = sorted(self.stopped), sorted(self.failed)
         else:
-            links = sorted(set(links + [link for r in routers for link in self.links_of(r)]))
+            links = sorted(set(links + [link for r in routers for link in links_of(self.network.routers, r)]))
         restored = []
         for link in links:
             for router, peer in sorted(set(self.failed.pop(link, []))):

@@ -4,7 +4,7 @@ The password hash and the signing secret are stored in
 ~/.config/obgp-lab/web.json. Without one, the first start sets a random
 initial password and writes it to initial-password next to it, readable
 only by the lab's user; it has to be changed at the first sign-in, in
-the settings or with `lab passwd`. Changing the password invalidates all
+the settings or with scripts/reconfigure.sh. Changing the password invalidates all
 sessions, signing out the one session.
 """
 

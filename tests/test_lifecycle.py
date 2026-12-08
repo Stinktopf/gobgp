@@ -100,7 +100,6 @@ def fake_runtime(isolated, monkeypatch, tmp_path):
     monkeypatch.setattr(cluster, "sh", lambda *a, **kw: "")
     monkeypatch.setattr(lifecycle, "preflight", lambda *a: state.update(preflight=state.get("preflight", 0) + 1))
     monkeypatch.setattr(service, "discover", lambda: None)
-    monkeypatch.setattr(service, "unit", dict)
     monkeypatch.setattr(service, "start", lambda *a: state.update(web=True))
     monkeypatch.setattr(service, "stop", lambda *a: state.update(web=False))
     real = subprocess.run
@@ -194,7 +193,6 @@ def test_profile_errors_fail_closed(isolated, monkeypatch):
 
 
 def test_stale_pid_never_signals_an_unrelated_process(isolated, monkeypatch):
-    monkeypatch.setattr(service, "unit", dict)
     with subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"], cwd=config.ROOT) as child:
         try:
             state = service.identity(child.pid)
@@ -207,7 +205,6 @@ def test_stale_pid_never_signals_an_unrelated_process(isolated, monkeypatch):
 
 
 def test_legacy_server_is_adopted_and_stopped_without_pidfile(isolated, monkeypatch, tmp_path):
-    monkeypatch.setattr(service, "unit", dict)
     entry = tmp_path / "lab"
     entry.write_text("import time; time.sleep(60)")
     import socket
@@ -300,7 +297,6 @@ with service.register(args):
                          env={**os.environ, "PYTHONPATH": str(Path(__file__).resolve().parents[1])}, **kwargs)
         children.append(child)
         return child
-    monkeypatch.setattr(service, "unit", dict)
     monkeypatch.setattr(service.subprocess, "Popen", launch)
     try:
         first = service.start({})
@@ -316,26 +312,6 @@ with service.register(args):
             if child.poll() is None:
                 child.terminate()
             child.wait(timeout=5)
-
-
-def test_saved_web_options_configure_legacy_systemd_service(isolated, monkeypatch):
-    from lab import uninstall
-    monkeypatch.setattr(Path, "home", lambda: isolated.parent)
-    monkeypatch.setattr(uninstall, "SYSTEMD", isolated / "systemd.conf")
-    monkeypatch.setattr(service, "unit", lambda: {"MainPID": "0"})
-    commands, content = [], []
-    def privileged(command, interactive):
-        assert not interactive
-        commands.append(command)
-        if command[:3] == ["install", "-m", "644"]:
-            content.append(Path(command[3]).read_text())
-            uninstall.SYSTEMD.write_text(content[-1])
-    monkeypatch.setattr(service, "privileged", privileged)
-    service.configure_unit({"http": True, "port": 8457}, False)
-    assert '"--port" "8457" "--http"' in content[0]
-    assert '"--host" "127.0.0.1"' in content[0]
-    assert "ExecStart=\nExecStart=" in content[0]
-    assert commands[-1] == ["systemctl", "daemon-reload"]
 
 
 def test_interactive_budget_defaults_use_whole_host(isolated, monkeypatch):
@@ -491,7 +467,6 @@ def roomy(isolated, monkeypatch):
     monkeypatch.setattr(lifecycle.time, "sleep", lambda s: None)
     monkeypatch.setattr(lifecycle.host.shutil, "disk_usage", lambda p: SimpleNamespace(free=100 * 2**30))
     monkeypatch.setattr(service, "discover", lambda: None)
-    monkeypatch.setattr(service, "unit", dict)
     monkeypatch.setattr(lifecycle.host.Meter, "read", lambda self: {"busy": 0.1, "lab": 0.0, "others": 0.1})
     monkeypatch.setattr(lifecycle.host, "memory_mb", lambda: (4096.0, 32768.0))
     monkeypatch.setattr(lifecycle.host, "gpus", list)

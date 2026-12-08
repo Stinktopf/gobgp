@@ -217,8 +217,6 @@ def preflight(settings: dict, target: cluster.Cluster) -> None:
     if low := host.low_disk(config.ROOT):
         raise RuntimeError(f"{low} Nothing was changed.")
     port, own = settings.get("port"), service.discover()
-    if port is None and service.unit():
-        port = 8443  # the systemd unit has a fixed port
     if port is not None and not (own and own["port"] == port):
         address = "127.0.0.1" if settings.get("http", True) else settings.get("host", "0.0.0.0")
         with socket.socket() as sock:
@@ -350,7 +348,6 @@ def main(argv=None) -> int:
                         preflight(settings, desired_cluster())
                     with step("Apply web server configuration"):
                         service.stop(interactive)
-                        service.configure_unit(settings, interactive)
                     with step("Synchronize Python dependencies"):
                         subprocess.run(["uv", "sync"], cwd=config.ROOT, check=True, timeout=600)
                     with step("Prepare the minikube cluster"):
@@ -389,8 +386,6 @@ def main(argv=None) -> int:
                         if config.SETTINGS.is_symlink():
                             raise RuntimeError("Settings directory is a symlink. Uninstall cannot establish ownership.")
                     with step("Stop the web interface"):
-                        if args.action in ("teardown", "uninstall") and service.unit():
-                            service.control_unit("disable", interactive)
                         service.stopped_file().touch()  # first, so that the watchdog does not start it again
                         service.stop(interactive)
                     if args.action == "stop":

@@ -129,9 +129,6 @@ def main() -> None:
     p.add_argument("--managed", action="store_true", help="started by the scripts: pages as at start, see web.common.freeze")
     p.set_defaults(func=cmd_serve)
 
-    p = sub.add_parser("passwd", help="set the password of the web interface")
-    p.set_defaults(func=cmd_passwd)
-
     p = sub.add_parser("pull", help="fetch a result or a search of another lab, from the address its MCP tool download gives")
     p.add_argument("url", help="the address download gives")
     p.add_argument("--fingerprint", help="of the lab's certificate, as download gives it, needed over HTTPS")
@@ -144,10 +141,6 @@ def main() -> None:
     p.add_argument("--off", action="store_true", help="send nothing")
     p.add_argument("--test", action="store_true", help="send a test message")
     p.set_defaults(func=cmd_notify)
-
-    p = sub.add_parser("cluster", help="start the cluster, large enough for every experiment the host can run")
-    p.add_argument("--replace", action="store_true", help="replace a smaller cluster, with its images")
-    p.set_defaults(func=cmd_cluster)
 
     p = sub.add_parser("rib", help="which routers of a topology have a full table at a RIS collector, and how large")
     p.add_argument("topology")
@@ -521,21 +514,6 @@ def _serve(args) -> int:
     return 0
 
 
-def cmd_passwd(args) -> int:
-    from .web import auth
-
-    password = getpass.getpass("New password: ")
-    if len(password) < 10:
-        print("use at least 10 characters", file=sys.stderr)
-        return 1
-    if getpass.getpass("Repeat: ") != password:
-        print("passwords differ", file=sys.stderr)
-        return 1
-    auth.set_password(password)
-    print(f"saved to {auth.file()}, other sessions are signed out")
-    return 0
-
-
 def cmd_pull(args) -> int:
     from . import remote
 
@@ -569,28 +547,6 @@ def cmd_notify(args) -> int:
         if not problems:
             print("Sent.")
         return 1 if problems else 0
-    return 0
-
-
-def cmd_cluster(args) -> int:
-    experiments = [Experiment.load(config.path(n)) for n in config.names()]
-    size = cluster.fit_all(experiments)
-    for e in experiments:
-        if e.cluster.cpus > size.cpus or e.cluster.memory_mb > size.memory_mb:
-            print(f"{e.name} needs {e.cluster.cpus} CPUs and {e.cluster.memory_mb} MiB, more than this host has", file=sys.stderr)
-    c = cluster.Cluster(size)
-    try:
-        with cluster.claim("__maintenance__"):
-            if args.replace:
-                from .lifecycle import ensure_cluster
-                have = ensure_cluster(c)
-            else:
-                have = c.start()
-                cluster.set_manually_stopped(False)
-    except (RuntimeError, cluster.Busy) as problem:
-        print(f"{problem}. Run scripts/setup.sh to repair/configure the lab.", file=sys.stderr)
-        return cluster.BUSY if isinstance(problem, cluster.Busy) else 1
-    print(f"cluster {cluster.PROFILE}: {have['cpus']} CPUs, {have['memory_mb']} MiB")
     return 0
 
 

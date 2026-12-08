@@ -30,7 +30,6 @@ NEIGH_SYSCTL = Path("/etc/sysctl.d/90-obgp-lab-neigh.conf")
 # What setup may raise: the record's name, its file, the sysctl prefix and the limits, in the record's order.
 SYSCTLS = (("inotify", SYSCTL, "fs.inotify", ("max_user_instances", "max_user_watches")),
            ("neigh", NEIGH_SYSCTL, "net.ipv4.neigh.default", ("gc_thresh1", "gc_thresh2", "gc_thresh3")))
-SYSTEMD = Path("/etc/systemd/system/obgp-lab.service.d/lifecycle.conf")
 
 
 def inventory(base):
@@ -45,40 +44,6 @@ def record(base, line):
     if line not in inventory(base):
         with (base / "installed.txt").open("a") as file:
             file.write(line + "\n")
-
-
-def before_service_change(base):
-    if any(line.startswith("systemd-before ") for line in inventory(base)):
-        return
-    if SYSTEMD.exists():
-        base.mkdir(parents=True, exist_ok=True)
-        backup = base / "systemd.before"
-        backup.write_bytes(SYSTEMD.read_bytes())
-        record(base, f"sha256 {digest(backup)} {backup}")
-        record(base, "systemd-before existing")
-    else:
-        record(base, "systemd-before absent")
-
-
-def undo_service(lines, base, privileged, kept):
-    before = next((line for line in lines if line.startswith("systemd-before ")), None)
-    if before is None:
-        return
-    hashes = {line.split(" ", 2)[2]: line.split(" ", 2)[1] for line in lines if line.startswith("sha256 ")}
-    if not SYSTEMD.exists() and before == "systemd-before absent":
-        return
-    if not SYSTEMD.is_file() or hashes.get(str(SYSTEMD)) != digest(SYSTEMD):
-        kept.append("systemd configuration (changed since setup)")
-        return
-    if before == "systemd-before existing":
-        backup = base / "systemd.before"
-        if not backup.is_file() or hashes.get(str(backup)) != digest(backup):
-            raise RuntimeError("The original systemd configuration backup is missing or changed")
-        privileged(["cp", "--", str(backup), str(SYSTEMD)])
-    else:
-        privileged(["rm", "--", str(SYSTEMD)])
-        privileged(["rmdir", "--ignore-fail-on-non-empty", str(SYSTEMD.parent)])
-    privileged(["systemctl", "daemon-reload"])
 
 
 def preflight(root, base):
@@ -219,7 +184,6 @@ def cleanup(root, settings, base, privileged, purge=False, docker=False):
     preflight(root, base)
     lines = inventory(base)
     kept = []
-    undo_service(lines, base, privileged, kept)
     undo_host(lines, base, privileged, kept, docker)
     if f"crontab {root}" in lines:
         from .service import remove_watchdog
@@ -279,7 +243,6 @@ def cleanup(root, settings, base, privileged, purge=False, docker=False):
         (base / "installed.txt").unlink(missing_ok=True)
         (base / "inotify.before").unlink(missing_ok=True)
         (base / "neigh.before").unlink(missing_ok=True)
-        (base / "systemd.before").unlink(missing_ok=True)
     for path in (base / "bin", base):
         if path.is_dir() and not any(path.iterdir()):
             path.rmdir()

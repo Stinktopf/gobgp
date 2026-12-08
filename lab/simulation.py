@@ -13,7 +13,7 @@ import threading
 from datetime import UTC, datetime
 from pathlib import Path
 
-from . import config, marks, simulate
+from . import config, host, marks, simulate
 from .config import write_atomic
 from .results import queue_file, queued
 
@@ -118,18 +118,9 @@ def died(search_id: str, why: str, state: str = "running", pid: int | None = Non
     return _change(search_id, how)
 
 
-def _born(pid: int | None) -> int | None:
-    """When a process started, in clock ticks since boot, so that a reused
-    process id is not taken for the process that ran a search."""
-    try:
-        return int(Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[19])
-    except (OSError, ValueError, IndexError, TypeError):
-        return None
-
-
 def same_process(pid: int | None, born: int | None) -> bool:
     """Whether pid is still the process that was born at born, not a later one with its number."""
-    return bool(pid) and born is not None and _born(pid) == born
+    return bool(pid) and born is not None and host.process_start(pid) == born
 
 
 def _alive(entry: dict) -> dict:
@@ -184,7 +175,7 @@ def _new(routers: int, seeds: int, family: str, transient: bool, by: str | None,
     now = datetime.now(UTC)
     return {"id": now.strftime("%Y%m%d%H%M%S%f"), "started": now.isoformat(timespec="seconds"), "by": by,
             "routers": routers, "seeds": seeds, "family": family, "transient": transient, "tables": tables, "state": state,
-            **({"pid": os.getpid(), "born": _born(os.getpid())} if state == "running" else {})}
+            **({"pid": os.getpid(), "born": host.process_start(os.getpid())} if state == "running" else {})}
 
 
 def _finish(entry: dict) -> dict:
@@ -205,7 +196,7 @@ def _finish(entry: dict) -> dict:
         found = []
         for k, tables in enumerate(passes):
             more = simulate.search(entry["routers"], entry["seeds"], entry["family"], entry.get("transient", True),
-                                   started=lambda pid: _update(entry["id"], group=pid, group_born=_born(pid)), tables=tables, progress=told(k))
+                                   started=lambda pid: _update(entry["id"], group=pid, group_born=host.process_start(pid)), tables=tables, progress=told(k))
             found += [e for e in more if not (k and e["finding"]["mode"] in ("bgp", "obgp-paper"))]
         findings = [{**e, "id": i} for i, e in enumerate(found)]
         changes = {"state": "done", "findings": findings, "problems": len(problems({"findings": findings})), "grouping": GROUPING, "progress": 1.0}
@@ -243,7 +234,7 @@ def execute(search_id: str) -> dict:
         entry = search(search_id)
         if entry["state"] not in ("queued", "running"):
             raise ValueError(f"Search {search_id} is {entry['state']}.")
-        entry = _update(search_id, state="running", pid=os.getpid(), born=_born(os.getpid()), progress=0.0,
+        entry = _update(search_id, state="running", pid=os.getpid(), born=host.process_start(os.getpid()), progress=0.0,
                         began=datetime.now(UTC).isoformat(timespec="seconds"))
     return _finish(entry)
 

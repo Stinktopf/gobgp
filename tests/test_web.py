@@ -218,7 +218,7 @@ def test_a_deleted_result_ends_its_polling(client):
 def test_checks_are_a_metric_only_of_results_with_checks(client):
     page = client.get("/results/ifip-networking-2026?tab=table").text
     assert "Full reach" in page and ">Checks<" not in page
-    assert client.get("/results/ifip-networking-2026/partials/overview?metric=checks").status_code in (200, 286)  # falls back
+    assert client.get("/results/ifip-networking-2026/partials/table?metric=checks").status_code in (200, 286)  # falls back
 
 
 def test_results_export_for_papers(client):
@@ -1026,8 +1026,8 @@ def test_a_speed_rule_saves_unchanged_through_the_builder():
 def test_a_result_leads_to_the_benchmark_area_only_where_it_measured_performance(client):
     page = client.get("/results/ifip-networking-2026?tab=runs").text
     assert ">Performance</a>" not in page and "Benchmark →" not in page  # no profiles, no speed rule
-    old = client.get("/results/ifip-networking-2026?tab=performance").text  # links from before land on the runs
-    assert 'aria-current="page">Runs</a>' in old
+    unknown = client.get("/results/ifip-networking-2026?tab=performance").text  # a tab it does not have: the runs
+    assert 'aria-current="page">Runs</a>' in unknown
 
 
 def test_the_benchmark_area_shows_the_hotspots_of_a_variant_against_the_baseline_commit_of_its_mode(monkeypatch):
@@ -1093,7 +1093,6 @@ def test_the_benchmark_area_is_a_list_with_search_and_kinds_and_each_result_a_pa
     assert 'href="/benchmark"' in page and "New benchmark" in page and 'data-filter="#benchmarks"' in page
     assert all(f'href="?show={k}"' in page for k in ("all", "benchmark", "profiled")) and "No benchmarks yet." in page
     assert "No profiled results yet." in client.get("/benchmark?show=profiled").text
-    assert client.get("/performance", follow_redirects=False).headers["location"] == "/benchmark"
     # The address of one before it had a page of its own leads there, what it chose kept.
     old = client.get("/benchmark?result=x-1&compare=bgp-new", follow_redirects=False)
     assert old.status_code == 301 and old.headers["location"] == "/benchmark/x-1?compare=bgp-new"

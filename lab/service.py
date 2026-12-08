@@ -1,7 +1,7 @@
 """One web server per user configuration, with verified Linux process ownership.
 
-The registry is also written by manual `lab serve` starts. Old detached and
-systemd starts are discovered by UID, checkout and exact command arguments.
+The registry is also written by manual `lab serve` starts. Old detached
+starts are discovered by UID, checkout and exact command arguments.
 PID reuse is checked with /proc start time. signals use pidfds, never groups.
 """
 
@@ -14,14 +14,13 @@ import signal
 import socket
 import subprocess
 import sys
-import tempfile
 import time
 from contextlib import contextmanager
 from pathlib import Path
 
 import requests
 
-from . import config
+from . import config, host
 from . import terminal as ui
 from .config import write_atomic
 
@@ -35,8 +34,8 @@ def identity(pid: int) -> dict | None:
         proc = Path(f"/proc/{pid}")
         if proc.stat().st_uid != os.getuid():
             return None
-        stat = (proc / "stat").read_text().rsplit(")", 1)[1].split()
-        if stat[0] == "Z":
+        stat = host.process_stat(pid)
+        if not stat or stat[0] == "Z":
             return None
         return {"pid": pid, "start": stat[19], "root": str((proc / "cwd").resolve(strict=True)),
                 "command": (proc / "cmdline").read_bytes().decode().strip("\0").split("\0")}
@@ -135,65 +134,15 @@ def register(args):
                 state_file().unlink()
 
 
-def unit() -> dict:
-    """Recognize the old host installer service only for this user and checkout."""
-    try:
-        result = subprocess.run(["systemctl", "show", "obgp-lab.service", "--property=User,WorkingDirectory,MainPID,LoadState,ExecStart"],
-                                capture_output=True, text=True, timeout=10)
-        values = dict(line.split("=", 1) for line in result.stdout.splitlines() if "=" in line)
-        import pwd
-        if (values.get("LoadState") == "loaded" and values.get("User") == pwd.getpwuid(os.getuid()).pw_name
-                and values.get("WorkingDirectory") == str(config.ROOT)
-                and any(command in values.get("ExecStart", "") for command in ("lab serve", "lab.cli serve"))):
-            return values
-    except (OSError, subprocess.SubprocessError):
-        pass
-    return {}
-
-
 def privileged(command: list[str], interactive: bool) -> None:
     if os.getuid() != 0:
         command = ["sudo", *([] if interactive else ["-n"]), *command]
     subprocess.run(command, check=True, timeout=90)
 
 
-def control_unit(action: str, interactive: bool) -> None:
-    privileged(["systemctl", action, "obgp-lab.service"], interactive)
-
-
-def configure_unit(settings: dict, interactive: bool) -> None:
-    """Carry saved configuration into a recognized legacy systemd service."""
-    if not unit():
-        return
-    host = "127.0.0.1" if settings.get("http", True) else settings.get("host", "0.0.0.0")
-    args = [sys.executable, "-m", "lab.cli", "serve", "--managed", "--host", host, "--port", str(settings.get("port", 8443))]
-    if settings.get("http", True):
-        args.append("--http")
-    # systemd escaping, not shell quoting (ExecStart does not use a shell).
-    def quote(value):
-        return '"' + value.replace("\\", "\\\\").replace('"', '\\"').replace("%", "%%").replace("$", "$$") + '"'
-    directory = "/etc/systemd/system/obgp-lab.service.d"
-    path = f"{Path.home()}/obgp-lab/bin:/usr/local/bin:/usr/bin:/bin"
-    content = "[Service]\nExecStart=\nExecStart=" + " ".join(quote(a) for a in args) + "\nEnvironment=" + quote("PATH=" + path) + "\n"
-    from . import uninstall
-    base = Path.home() / "obgp-lab"
-    uninstall.before_service_change(base)
-    with tempfile.NamedTemporaryFile("w") as file:
-        file.write(content)
-        file.flush()
-        privileged(["install", "-d", directory], interactive)
-        privileged(["install", "-m", "644", file.name, directory + "/lifecycle.conf"], interactive)
-    uninstall.record(base, f"sha256 {uninstall.digest(uninstall.SYSTEMD)} {uninstall.SYSTEMD}")
-    privileged(["systemctl", "daemon-reload"], interactive)
-
-
 def stop(interactive: bool = False) -> None:
     state = discover()
-    managed = unit()
-    if managed and managed.get("MainPID", "0") != "0":
-        ui.info("Stopping the existing systemd web service.")
-        control_unit("stop", interactive)
-    elif state:
+    if state:
         ui.info("Stopping the existing lab web server.")
         # Open the handle before checking identity, closing the PID-reuse race.
         try:
@@ -285,33 +234,29 @@ def start(settings: dict, interactive: bool = False) -> dict:
             state = None
     process = None
     if not state:
-        if unit():
-            ui.info("Starting the existing systemd web service. Its log: journalctl -u obgp-lab")
-            control_unit("start", interactive)
-        else:
-            port = settings.get("port", 8443)
-            host = "127.0.0.1" if settings.get("http", True) else settings.get("host", "0.0.0.0")
-            # Never mistake an unrelated listener for our server or kill it.
-            # Connections of the last server waiting to close do not hold the
-            # port, as the server binds it with SO_REUSEADDR too.
-            while True:
-                try:
-                    with socket.socket() as sock:
-                        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-                        sock.bind((host, port))
-                    break
-                except OSError:
-                    if settings.get("port") or port >= 8543:
-                        raise RuntimeError(f"Cannot bind {host}:{port}. Choose --port in setup.") from None
-                    port += 1
-            ui.info(f"Starting web server on {host}:{port}. Waiting for HTTP readiness (up to 45s).")
-            args = [sys.executable, "-m", "lab.cli", "serve", "--managed", "--host", host, "--port", str(port)]
-            if settings.get("http", True):
-                args.append("--http")
-            rotate(config.SETTINGS / "serve.log")
-            with (config.SETTINGS / "serve.log").open("a") as log:
-                process = subprocess.Popen(args, cwd=config.ROOT, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
-                                           start_new_session=True)
+        port = settings.get("port", 8443)
+        host = "127.0.0.1" if settings.get("http", True) else settings.get("host", "0.0.0.0")
+        # Never mistake an unrelated listener for our server or kill it.
+        # Connections of the last server waiting to close do not hold the
+        # port, as the server binds it with SO_REUSEADDR too.
+        while True:
+            try:
+                with socket.socket() as sock:
+                    sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+                    sock.bind((host, port))
+                break
+            except OSError:
+                if settings.get("port") or port >= 8543:
+                    raise RuntimeError(f"Cannot bind {host}:{port}. Choose --port in setup.") from None
+                port += 1
+        ui.info(f"Starting web server on {host}:{port}. Waiting for HTTP readiness (up to 45s).")
+        args = [sys.executable, "-m", "lab.cli", "serve", "--managed", "--host", host, "--port", str(port)]
+        if settings.get("http", True):
+            args.append("--http")
+        rotate(config.SETTINGS / "serve.log")
+        with (config.SETTINGS / "serve.log").open("a") as log:
+            process = subprocess.Popen(args, cwd=config.ROOT, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
+                                       start_new_session=True)
     else:
         ui.info("Reusing the running web server.")
     until = time.monotonic() + 45
@@ -324,7 +269,7 @@ def start(settings: dict, interactive: bool = False) -> dict:
         if process and process.poll() is not None:
             break
         time.sleep(0.2)
-    raise RuntimeError(f"Web server is not ready. See {config.SETTINGS / 'serve.log'}" + (" or journalctl -u obgp-lab." if unit() else "."))
+    raise RuntimeError(f"Web server is not ready. See {config.SETTINGS / 'serve.log'}.")
 
 
 # A line of the user's own crontab starts the web server after a reboot or a

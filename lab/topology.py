@@ -173,6 +173,11 @@ def validate(routers: dict, roles: dict | None = None) -> list[str]:
     return problems
 
 
+def links_of(routers: dict, router: str) -> list[tuple[str, str]]:
+    """The links of a router, each by its two ends in order."""
+    return [tuple(sorted((router, n["name"]))) for n in routers[router].get("neighbors", [])]
+
+
 def ases(routers: dict) -> dict[int, list[str]]:
     """The ASes of more than one router, by ASN."""
     out: dict[int, list[str]] = {}

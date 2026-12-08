@@ -3,6 +3,7 @@ description: How BGP and OBGP recover from failures and policy changes on noble-
 cluster: {cpus: 14, memory_mb: 116224}
 runs: 10
 bgp: {hold_time: 9, keepalive: 3}
+# Every pruning mode with a table per neighbor, obgp-rp also with one table as OBGP before tables per neighbor.
 variants:
   - {name: bgp, mode: bgp}
   - {name: bgp-pn, mode: bgp, per_neighbor: true}

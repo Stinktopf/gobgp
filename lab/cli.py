@@ -32,6 +32,7 @@ def experiment_file(value: str) -> Path:
 
 
 def main() -> None:
+    os.umask(0o077)  # the lab's files are its user's only: settings, tokens, keys, results
     # Every process the lab starts carries the mark: the host tells its load from others' by it.
     from .host import MARK
     os.environ[MARK] = "1"
@@ -499,7 +500,9 @@ def _serve(args) -> int:
             found = []
         ips = {"127.0.0.1", *socket.gethostbyname_ex(socket.gethostname())[2], *found}
         san = ",".join([f"DNS:{n}" for n in sorted(names)] + [f"IP:{ip}" for ip in sorted(ips)])
-        config.SETTINGS.mkdir(parents=True, exist_ok=True)
+        config.settings()
+        key.unlink(missing_ok=True)
+        key.touch(mode=0o600)  # the key is never readable by others, not even while it is written
         subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "3650",
                         "-subj", f"/CN={socket.gethostname()}", "-addext", f"subjectAltName={san}",
                         "-keyout", str(key), "-out", str(cert)], check=True, capture_output=True)

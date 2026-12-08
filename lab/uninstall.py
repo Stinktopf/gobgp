@@ -17,8 +17,11 @@ SETTINGS_FILES = {
     "gpu-seen", "web-stopped", "watch.log", "watch.json", "serve.log.1", "watch.log.1", "watch.path",
     "tokens.json", "zenodo.json", "analyse.lock", "agents.json", "agents.log", "groups.json", "pending.json", "cluster-busy",
     "host-history.jsonl", "host-history.tmp", "marks.lock",
+    # locks of the settings files, see config.locked
+    "tokens.lock", "pending.lock", "groups.lock", "cluster-policy.lock", "agents.lock", "web.lock",
 }
-SETTINGS_DIRS = {"analysing", "served-static"}  # locks of analyses, the copy of the pages a started server serves
+# Locks of analyses, the copy of the pages a started server serves, the sockets of the proxies to the routers.
+SETTINGS_DIRS = {"analysing", "served-static", "proxy"}
 SEARCHES = "simulation"  # the searches of the simulator: kept as results are, unless purged
 KEPT = {SEARCHES, "marks.json"}  # and the stars and notes on results, searches and cases
 SYSCTL = Path("/etc/sysctl.d/90-obgp-lab.conf")
@@ -134,6 +137,8 @@ def remove_packages(packages, privileged, kept):
 
 
 KICBASE = "gcr.io/k8s-minikube/kicbase"  # the image of the minikube node, pulled for the lab
+OWN_IMAGES = "obgp-lab/"  # images the lab tags under its own name, e.g. the Go image of the simulator
+DOCKER_KEPT = "Docker, its group and the packages setup installed (uninstall --docker undoes them, after a question)"
 
 
 def restore_sysctl(lines, base, privileged, kept, hashes, kind, sysctl, prefix, names):
@@ -158,7 +163,9 @@ def restore_sysctl(lines, base, privileged, kept, hashes, kind, sysctl, prefix, 
     privileged(["sysctl", "-w", *(f"{prefix}.{name}={value}" for name, value in zip(names, before))])
 
 
-def undo_host(lines, base, privileged, kept):
+def undo_host(lines, base, privileged, kept, docker=False):
+    """Undoes what setup changed on the host while nobody else uses Docker. Docker itself, its
+    group and the packages only with docker: others on the host may rely on them."""
     packages = [tuple(line.split()[1:]) for line in lines if line.startswith("package ")]
     changes = any(line.startswith(("package ", "docker-group ", "inotify-before ", "neigh-before ", "docker-started ")) for line in lines)
     if not changes:
@@ -180,6 +187,10 @@ def undo_host(lines, base, privileged, kept):
     hashes = {line.split(" ", 2)[2]: line.split(" ", 2)[1] for line in lines if line.startswith("sha256 ")}
     for kind, sysctl, prefix, names in SYSCTLS:
         restore_sysctl(lines, base, privileged, kept, hashes, kind, sysctl, prefix, names)
+    if not docker:
+        if packages or any(line.startswith(("docker-group ", "docker-started ")) for line in lines):
+            kept.append(DOCKER_KEPT)
+        return
     # Remove the membership only if setup added it for this user.
     import pwd
     user = pwd.getpwuid(os.getuid()).pw_name
@@ -201,14 +212,15 @@ def undo_host(lines, base, privileged, kept):
     remove_packages(packages, privileged, kept)
 
 
-def cleanup(root, settings, base, privileged, purge=False):
+def cleanup(root, settings, base, privileged, purge=False, docker=False):
     """Called after teardown, while the shared cluster claim is still held.
-    The searches of the simulator stay, as results do, unless purge."""
+    The searches of the simulator stay, as results do, unless purge. Docker
+    and the packages setup installed stay unless docker."""
     preflight(root, base)
     lines = inventory(base)
     kept = []
     undo_service(lines, base, privileged, kept)
-    undo_host(lines, base, privileged, kept)
+    undo_host(lines, base, privileged, kept, docker)
     if f"crontab {root}" in lines:
         from .service import remove_watchdog
         try:
@@ -229,8 +241,9 @@ def cleanup(root, settings, base, privileged, purge=False):
         elif kind == "file" and path == base / "no-sudo":
             if path.is_file() and not path.is_symlink():
                 path.unlink()
-        elif kind == "docker-image":
-            # Pulled by lab simulate where Go was missing: gone unless a container still uses it.
+        elif kind == "docker-image" and raw.startswith(OWN_IMAGES):
+            # Tagged by lab simulate where Go was missing: its own name goes, the image too unless others use it.
+            # Older installations recorded the shared name, e.g. golang:1.24: that stays.
             if shutil.which("docker") and subprocess.run(["docker", "image", "inspect", raw], capture_output=True, timeout=120).returncode == 0:
                 if subprocess.run(["docker", "image", "rm", raw], capture_output=True, timeout=600).returncode:
                     kept.append(f"Docker image {raw} (still in use)")

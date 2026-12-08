@@ -300,16 +300,22 @@ def problems(name: str) -> list[dict]:
     return grouped(problems_of(_result(name)))
 
 
+GREP_MAX, GREP_LINES, GREP_WIDTH = 200, 20_000, 1000  # what a token's search may take of the web server
+
+
 def log(name: str, tail: int = 200, grep: str = "") -> list[str]:
-    """The last lines of a result's log, optionally only those that match a regular expression."""
+    """The last lines of a result's log, optionally only those that match a regular expression,
+    of up to 200 characters, among the last 20,000 lines, each searched in its first 1,000 characters."""
     path = _result(name).path / "lab.log"
     lines = path.read_text().splitlines() if path.exists() else []
     if grep:
+        if len(grep) > GREP_MAX:
+            raise ValueError(f"grep: at most {GREP_MAX} characters")
         try:
             pattern = re.compile(grep)
         except re.error as e:
             raise ValueError(f"grep: {e}") from None
-        lines = [line for line in lines if pattern.search(line)]
+        lines = [line for line in lines[-GREP_LINES:] if pattern.search(line[:GREP_WIDTH])]
     return lines[-max(1, min(tail, LOG_LINES)):]
 
 
@@ -438,11 +444,13 @@ def vocabulary() -> dict:
 ACTIONS: dict = {}
 
 
-def controlled(describe, always_ask: str = "", ask=None, details=None, bind=None, blocked=None):
+def controlled(describe, always_ask: str = "", ask=None, details=None, bind=None, blocked=None, pin=None, check=None):
     """Marks a change; describe tells it in a few words, from its arguments. It waits for a person
     with a token that asks first, always when always_ask gives the reason, and when ask gives one,
     e.g. a full queue. details tell its extent to the person, bind fingerprints the file it acts on,
-    blocked why it cannot run now: then it waits on, also when a person approves it."""
+    blocked why it cannot run now: then it waits on, also when a person approves it. pin gives
+    arguments fixed when it is asked for, e.g. the commit an update goes to: the approval runs those.
+    check refuses it at once, with a ValueError, where it could never run, e.g. a deletion of the paper's files."""
     def wrap(fn):
         @functools.wraps(fn)
         def action(*args, **kwargs):
@@ -450,8 +458,12 @@ def controlled(describe, always_ask: str = "", ask=None, details=None, bind=None
             bound = inspect.signature(fn).bind(*args, **kwargs)
             bound.apply_defaults()
             values = dict(bound.arguments)
+            if check:
+                check(**values)
             why = (ask(**values) if ask and token else "") or always_ask
             if token and (token.get("approval") or always_ask or why):
+                if pin:
+                    values.update(pin(**values))
                 text = describe(**values)
                 entry = approvals.propose(token, fn.__name__, values, text, details(**values) if details else "", why,
                                           bind(**values) if bind else None)
@@ -511,9 +523,21 @@ def _extent(experiment: str) -> str:
     return f"{e.runs_total(cluster.fit(e).skipped)} runs, about {duration(_experiment_s(experiment))}"
 
 
-def _incoming(branch: str = "") -> str:
-    new = update.status(fetch=True).get("new") or []
-    return "; ".join(new[:5]) + (f" and {len(new) - 5} more" if len(new) > 5 else "") if new else "no new commits"
+def _target(branch: str = "", commit: str = "") -> dict:
+    """The commit an update goes to, fixed when an agent asks for it."""
+    try:
+        return {"commit": update.target(branch)}
+    except update.UpdateError as e:
+        raise ValueError(str(e)) from None
+
+
+def _incoming(branch: str = "", commit: str = "") -> str:
+    try:
+        new = update.git("log", "--format=%h %s", "-n", "10", f"HEAD..{commit}").splitlines() if commit else []
+    except update.UpdateError:
+        new = []
+    commits = "; ".join(new[:5]) + (" and more" if len(new) > 5 else "") if new else "no new commits"
+    return f"to {commit[:12]}: {commits}" if commit else commits
 
 
 def action(action_id: str) -> dict:
@@ -528,17 +552,24 @@ def decide(action_id: str, approve: bool) -> dict:
     entry = approvals.get(action_id)
     if not entry or entry["state"] != "waiting":
         raise NotFound(f"No action {action_id} waits.")
-    tokens.caller.set(next((t for t in tokens.load() if t["id"] == entry["token"]), {"name": entry["by"]}))
+    token = tokens.valid(entry["token"])
+    tokens.caller.set(token or {"name": entry["by"]})
+    if not approve:
+        if approvals.take(action_id):
+            approvals.settle(action_id, "rejected", "")
+            tokens.record(f"was refused: {entry['text']}")
+        return {"state": "rejected"}
+    if not token:
+        approvals.settle(action_id, "failed", "the token that asked was revoked or expired")
+        return {"state": "failed", "outcome": "The token that asked was revoked or has expired."}
     bind = ACTIONS[entry["call"]].bind
-    if approve and bind and entry.get("fingerprint") != bind(**entry["args"]):
+    if bind and entry.get("fingerprint") != bind(**entry["args"]):
         approvals.settle(action_id, "failed", "the file changed since the agent asked")
         return {"state": "failed", "outcome": "The file changed since the agent asked. Let it ask again."}
-    if approve and (why := approvals.blocked(entry)):
+    if why := approvals.blocked(entry):
         return {"state": "waiting", "outcome": why}
-    if not approve:
-        approvals.settle(action_id, "rejected", "")
-        tokens.record(f"was refused: {entry['text']}")
-        return {"state": "rejected"}
+    if not approvals.take(action_id):
+        raise NotFound(f"No action {action_id} waits.")
     try:
         outcome = ACTIONS[entry["call"]].run(**entry["args"])
     except (ValueError, LookupError) as e:
@@ -611,16 +642,18 @@ def updating(change) -> str:
     return commit
 
 
-@controlled(lambda branch: f"update the lab{' to ' + branch if branch else ''}", always_ask="an update changes the lab's code",
-            details=_incoming, bind=lambda branch: approvals.head(), blocked=update_blocked)
-def update_lab(branch: str = "") -> dict:
+@controlled(lambda branch, commit="": f"update the lab{' to ' + branch if branch else ''}", always_ask="an update changes the lab's code",
+            details=_incoming, bind=lambda branch, commit="": approvals.head(), blocked=update_blocked, pin=_target)
+def update_lab(branch: str = "", commit: str = "") -> dict:
     """Takes the new commits from GitHub, or moves to a branch there, also after its
-    history was rewritten, and starts the web server again. Only while no result runs."""
+    history was rewritten, and starts the web server again. Only while no result runs.
+    commit is fixed when an agent asks: the lab moves to exactly the commit a person approved."""
     if why := update_blocked():
         raise ValueError(why)
     s = update.status(fetch=True)
+    expect = commit or None
     try:
-        commit = updating(lambda: update.switch(branch or s["branch"]) if branch or s["resettable"] else update.update())
+        commit = updating(lambda: update.switch(branch or s["branch"], expect=expect) if branch or s["resettable"] else update.update(expect=expect))
     except (update.UpdateError, cluster.Busy) as e:
         raise ValueError(str(e)) from None
     tokens.record(f"updated the lab to {commit}")
@@ -750,12 +783,17 @@ def save_experiment(name: str, yaml: str) -> dict:
     return {"saved": name, "runs": e.runs_total()}
 
 
-@controlled(lambda name: f"delete the experiment {name}", bind=lambda name: _fingerprint(config.path(name)))
-def delete_experiment(name: str) -> dict:
-    """Deletes an experiment file. Its results stay."""
+def _deletable_experiment(name: str) -> None:
     config.keep_paper("experiment", name)
     if not config.path(name).exists():
         raise NotFound(f"No experiment {name}.")
+
+
+@controlled(lambda name: f"delete the experiment {name}", always_ask="a deletion cannot be undone", bind=lambda name: _fingerprint(config.path(name)),
+            check=_deletable_experiment)
+def delete_experiment(name: str) -> dict:
+    """Deletes an experiment file. Its results stay."""
+    _deletable_experiment(name)
     config.path(name).unlink()
     groups.forget("experiments", name)
     tokens.record(f"deleted the experiment {name}")
@@ -776,14 +814,19 @@ def save_scenario(name: str, yaml: str) -> dict:
     return {"saved": name}
 
 
-@controlled(lambda name: f"delete the scenario {name}", bind=lambda name: _fingerprint(scenario.path(name)))
-def delete_scenario(name: str) -> dict:
-    """Deletes a scenario that no experiment uses."""
+def _deletable_scenario(name: str) -> None:
     config.keep_paper("scenario", name)
     if not scenario.path(name).exists():
         raise NotFound(f"No scenario {name}.")
     if used := users("scenarios")[name]:
         raise ValueError(f"{name} is used by {', '.join(used)}.")
+
+
+@controlled(lambda name: f"delete the scenario {name}", always_ask="a deletion cannot be undone", bind=lambda name: _fingerprint(scenario.path(name)),
+            check=_deletable_scenario)
+def delete_scenario(name: str) -> dict:
+    """Deletes a scenario that no experiment uses."""
+    _deletable_scenario(name)
     scenario.path(name).unlink()
     groups.forget("scenarios", name)
     tokens.record(f"deleted the scenario {name}")
@@ -828,7 +871,7 @@ def edit_note(note_id: str, text: str | None = None, done: bool | None = None, c
     return note
 
 
-@controlled(lambda note_id: f"delete note {note_id}")
+@controlled(lambda note_id: f"delete note {note_id}", always_ask="a deletion cannot be undone")
 def delete_note(note_id: str) -> dict:
     """Deletes a note."""
     out = marks.delete(note_id)

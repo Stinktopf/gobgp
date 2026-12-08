@@ -16,9 +16,12 @@ set them. They stay out of downloads and archived results.
 ## Approval
 
 - **Default:** a control token asks first, and each change waits under Settings › Agents. A token made to act
-  at once skips this, except for updates and changes beyond the budget.
+  at once skips this, except for updates, deletions and changes beyond the budget.
 - **Shown:** the runs and hours of an experiment, the file it saves, or the commits of an update.
 - **Updates:** always wait, also with a token that acts at once. While a result runs or the cluster starts or stops, Approve is off and the update waits on.
+  An approved update goes to the commit shown when the agent asked, and fails if GitHub moved since.
+- **Deletions:** of experiments, scenarios and notes always wait.
+- **Once:** an approved change runs once, and only while the token that asked for it is valid.
 - **Budget:** queueing waits once the queue would run longer than agents may fill, 24 h by default.
 
 ## Claude Code
@@ -61,6 +64,7 @@ uv run lab pull URL --fingerprint FINGERPRINT < token-file
 | delete a scenario in use | a refusal |
 | fill the queue beyond its budget | a change that waits |
 | run a change whose file changed since | a failed approval |
+| run a change after its token was revoked or expired | a failed approval |
 | update while a result runs or the cluster starts or stops | a change that waits, Approve off until then |
 
 Each row is tested in [`tests/test_agent.py`](../tests/test_agent.py) or [`tests/test_remote.py`](../tests/test_remote.py).

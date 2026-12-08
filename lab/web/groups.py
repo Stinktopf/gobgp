@@ -77,9 +77,9 @@ def _load() -> dict:
 
 
 def _save(data: dict) -> None:
-    config.SETTINGS.mkdir(parents=True, exist_ok=True)
+    """Under config.locked(file()), after a load in it."""
     data = {part: {k: v for k, v in kinds.items() if v} for part, kinds in data.items()}
-    file().write_text(json.dumps({part: kinds for part, kinds in data.items() if kinds}, indent=2, sort_keys=True) + "\n")
+    config.write_atomic(file(), json.dumps({part: kinds for part, kinds in data.items() if kinds}, indent=2, sort_keys=True) + "\n")
 
 
 def _name(group: str) -> str:
@@ -115,14 +115,15 @@ def move(kind: str, name: str, group: str, own: str) -> str:
     """Moves an item to a group, back to its own one if that is the group.
     Returns the group's name as kept; ValueError if it is no name."""
     _check(kind)
-    data = _load()
-    group = _same(data, kind, _name(group))
-    items = data["items"].setdefault(kind, {})
-    if group == data["renamed"].get(kind, {}).get(own, own):
-        items.pop(name, None)
-    else:
-        items[name] = group
-    _save(data)
+    with config.locked(file()):
+        data = _load()
+        group = _same(data, kind, _name(group))
+        items = data["items"].setdefault(kind, {})
+        if group == data["renamed"].get(kind, {}).get(own, own):
+            items.pop(name, None)
+        else:
+            items[name] = group
+        _save(data)
     return group
 
 
@@ -130,17 +131,18 @@ def rename(kind: str, old: str, new: str) -> str:
     """Renames a group, into another one if that exists: its items go along,
     and so do the items whose own group it is, also those that come later."""
     _check(kind)
-    data = _load()
-    new = _same(data, kind, _name(new))
-    items, renamed = data["items"].setdefault(kind, {}), data["renamed"].setdefault(kind, {})
-    for name, group in items.items():
-        if group.lower() == old.lower():
-            items[name] = new
-    for own in {*ORDER[kind], OTHER, *renamed}:
-        if renamed.get(own, own).lower() == old.lower():
-            renamed[own] = new
-    data["renamed"][kind] = {own: g for own, g in renamed.items() if own != g}
-    _save(data)
+    with config.locked(file()):
+        data = _load()
+        new = _same(data, kind, _name(new))
+        items, renamed = data["items"].setdefault(kind, {}), data["renamed"].setdefault(kind, {})
+        for name, group in items.items():
+            if group.lower() == old.lower():
+                items[name] = new
+        for own in {*ORDER[kind], OTHER, *renamed}:
+            if renamed.get(own, own).lower() == old.lower():
+                renamed[own] = new
+        data["renamed"][kind] = {own: g for own, g in renamed.items() if own != g}
+        _save(data)
     return new
 
 
@@ -158,9 +160,10 @@ def follow(kind: str, original: str, name: str, rename: bool, own: str, own_orig
 def forget(kind: str, name: str) -> None:
     """A deleted item leaves its group."""
     _check(kind)
-    data = _load()
-    if data["items"].get(kind, {}).pop(name, None) is not None:
-        _save(data)
+    with config.locked(file()):
+        data = _load()
+        if data["items"].get(kind, {}).pop(name, None) is not None:
+            _save(data)
 
 
 def arrange(kind: str, items: list[dict], names: list[str] | None = None) -> list[dict]:
@@ -171,10 +174,13 @@ def arrange(kind: str, items: list[dict], names: list[str] | None = None) -> lis
     those that are gone, e.g. deleted outside the web interface."""
     data = _load()
     there, renamed = data["items"].get(kind, {}), data["renamed"].get(kind, {})
-    if names is not None and (gone := set(there) - set(names)):
-        for name in gone:
-            there.pop(name)
-        _save(data)
+    if names is not None and set(there) - set(names):
+        with config.locked(file()):
+            kept = _load()
+            for name in set(kept["items"].get(kind, {})) - set(names):
+                kept["items"][kind].pop(name)
+            _save(kept)
+        there = {n: g for n, g in there.items() if n in names}
     groups: dict[str, list[dict]] = {}
     for item in items:
         own = item.get("own") or OTHER

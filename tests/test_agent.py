@@ -13,6 +13,18 @@ def bearer(token):
     return {"authorization": f"Bearer {token}"}
 
 
+TARGET = "c0ffee" * 6 + "abcd"  # the commit on GitHub an update goes to
+
+
+@pytest.fixture(autouse=True)
+def no_github(monkeypatch):
+    """No fetch from GitHub in the tests: the branch there is at TARGET."""
+    from lab import update
+
+    monkeypatch.setattr(update, "target", lambda branch="": TARGET)
+    tokens.caller.set(None)  # no token of an earlier test acts here
+
+
 def test_a_token_is_shown_once_kept_as_hash_and_can_expire_or_be_revoked(lab_files):
     token, record = tokens.create("claude", "read", 30)
     assert token.startswith("obgp_") and token not in tokens.file().read_text()
@@ -43,6 +55,7 @@ def test_the_api_reads_with_a_token_and_controls_only_with_scope_control(app, la
     assert c.get("/api/v1/results/t-agent", headers=bearer(reader)).json()["problems"] == {"error": 0, "check": 0, "property": 0, "unmeasured": 0, "retried": 0, "note": 0}
     assert c.get("/api/v1/results/nothing", headers=bearer(reader)).status_code == 404
     assert c.get("/api/v1/results/t-agent/log?grep=(", headers=bearer(reader)).status_code == 422
+    assert c.get(f"/api/v1/results/t-agent/log?grep={'a' * 201}", headers=bearer(reader)).status_code == 422
     assert c.post("/api/v1/queue/pause", headers=bearer(reader)).status_code == 403
     assert c.post("/api/v1/queue/pause", headers=bearer(controller)).json() == {"paused": True}
     assert c.get("/", headers=bearer(reader), follow_redirects=False).headers["location"] == "/login"  # pages need the login
@@ -110,8 +123,8 @@ def test_an_agent_updates_the_lab_only_while_nothing_runs_and_switches_after_a_r
 
     done = []
     monkeypatch.setattr(agent.update, "restart_later", lambda lock: done.append("restart") or lock.close())
-    monkeypatch.setattr(agent.update, "update", lambda: done.append("update") or "abc")
-    monkeypatch.setattr(agent.update, "switch", lambda b: done.append(f"switch {b}") or "def")
+    monkeypatch.setattr(agent.update, "update", lambda expect=None: done.append("update") or "abc")
+    monkeypatch.setattr(agent.update, "switch", lambda b, expect=None: done.append(f"switch {b}") or "def")
     monkeypatch.setattr(agent.jobs, "active", lambda: SimpleNamespace(name="r1"))
     with pytest.raises(ValueError, match="r1 runs"):
         agent.update_lab()
@@ -227,7 +240,8 @@ def test_a_token_that_asks_first_waits_for_a_person_to_approve_or_reject(client,
     client.post(f"/settings/actions/{rejected['waiting']}/reject")
     assert config.path("agent-check").exists() and agent.action(rejected["waiting"])["state"] == "rejected"
     assert approvals.waiting() == []
-    assert [a["action"] for a in tokens.activity(4)] == ["was refused: delete the experiment agent-check", "asks to delete the experiment agent-check",
+    assert [a["action"] for a in tokens.activity(4)] == ["was refused: delete the experiment agent-check",
+                                                        "asks to delete the experiment agent-check: a deletion cannot be undone",
                                                         "saved the experiment agent-check", "asks to save the experiment agent-check"]
 
 
@@ -398,3 +412,48 @@ def test_an_agent_reads_the_totals_at_rest_of_every_run_beside_its_metrics(monke
     rows = agent.runs("x")
     assert rows[0]["totals"] == {"prefixes held": 20, "path length summed": 50, "from customers": 4, "from peers": 6, "from providers": 10}
     assert "totals" not in rows[1]  # a run without a final check at rest
+
+
+def test_a_revoked_token_cannot_come_back_by_its_last_use(lab_files, monkeypatch):
+    token, record = tokens.create("claude", "read", 0)
+    before = tokens.load()
+    tokens.revoke(record["id"])
+    # A request read the tokens before the revocation: writing its last use loads them again, the token stays gone.
+    real, calls = tokens.load, iter([before])
+    monkeypatch.setattr(tokens, "load", lambda: next(calls, None) or real())
+    assert tokens.check(f"Bearer {token}") is None
+    assert real() == []
+
+
+def test_an_approved_action_runs_once_and_only_while_its_token_is_valid(lab_files, monkeypatch):
+    from lab.web import agent, approvals
+
+    runs = []
+    monkeypatch.setattr(agent.jobs, "pause", lambda: runs.append("pause"))
+    _, entry = tokens.create("careful", "control", 0, approval=True)
+    tokens.caller.set(entry)
+    waiting = agent.pause()["waiting"]
+    assert agent.decide(waiting, True)["state"] == "done"
+    with pytest.raises(agent.NotFound):
+        agent.decide(waiting, True)
+    assert runs == ["pause"]
+    # Revoked after it asked: the approval does not run it.
+    waiting = agent.pause()["waiting"]
+    tokens.revoke(entry["id"])
+    assert agent.decide(waiting, True)["state"] == "failed" and runs == ["pause"]
+    assert "revoked" in approvals.get(waiting)["outcome"]
+
+
+def test_an_approved_update_goes_to_the_commit_shown_when_it_was_asked_for(lab_files, monkeypatch):
+    from lab.web import agent, approvals
+
+    asked = []
+    monkeypatch.setattr(agent.jobs, "active", lambda: None)
+    monkeypatch.setattr(agent.update, "status", lambda fetch: {"branch": "master", "resettable": False})
+    monkeypatch.setattr(agent.update, "update", lambda expect=None: asked.append(expect) or "abc")
+    monkeypatch.setattr(agent.update, "restart_later", lambda lock: lock.close())
+    _, entry = tokens.create("claude", "control", 0)
+    tokens.caller.set(entry)
+    waiting = agent.update_lab(commit="0" * 40)["waiting"]  # an agent cannot choose the commit
+    assert approvals.get(waiting)["args"]["commit"] == TARGET and TARGET[:12] in approvals.get(waiting)["details"]
+    assert agent.decide(waiting, True)["state"] == "done" and asked == [TARGET]

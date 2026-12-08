@@ -67,6 +67,7 @@ of the lab, never one run with one seed.
 """
 
 import json
+import logging
 import os
 import shutil
 import subprocess
@@ -80,10 +81,13 @@ from . import scenario as scenarios
 from . import topology as topologies
 from .config import ROOT
 
+log = logging.getLogger(__name__)
+
 QUIET = 1 << 30  # an event of the simulator once the network is quiet
 BEFORE = -1  # an event of the simulator before the origin announces
 DEFAULT_SEED = 42  # an experiment's, unless it sets one: random choices of a scenario played on its own
 GO_IMAGE = "golang:1.24"  # as the Dockerfile builds gobgpd
+LAB_GO_IMAGE = "obgp-lab/golang:1.24"  # the lab's own name for it: uninstall removes this name, never the shared one
 
 
 class Unsupported(ValueError):
@@ -788,27 +792,51 @@ def _step(e: dict, problems: list[str], announce: dict) -> list[dict]:
 
 # Running the simulator
 
-def _go(arguments: list[str]) -> list[str]:
-    """A go command: with go if it is installed, else in the Go image under
-    Docker, its module cache under ~/obgp-lab/cache/go."""
+def _go(arguments: list[str], cpus: int = 1) -> list[str]:
+    """A go command at the lowest priority: with go if it is installed, else in
+    the Go image under Docker, its module cache under ~/obgp-lab/cache/go. There
+    it runs on the CPUs the lab may use, cpus of them at most, as the lab's."""
     if shutil.which("go"):
-        return ["go", *arguments]
+        return ["nice", "-n", "19", "go", *arguments]
     cache = Path.home() / "obgp-lab" / "cache" / "go"
     cache.mkdir(parents=True, exist_ok=True)
     _record_image()
-    return ["docker", "run", "--rm", "-i", "-v", f"{ROOT}:/src", "-v", f"{cache}:/go", "-w", "/src",
-            "-e", "GOFLAGS=-buildvcs=false", "-e", "CGO_ENABLED=0", "-u", f"{os.getuid()}:{os.getgid()}", "-e", "HOME=/tmp", GO_IMAGE, "go", *arguments]
+    return ["docker", "run", "--rm", "-i", "--label", "obgp-lab", *_lab_cpus(cpus), "-v", f"{ROOT}:/src", "-v", f"{cache}:/go", "-w", "/src",
+            "-e", "GOFLAGS=-buildvcs=false", "-e", "CGO_ENABLED=0", "-u", f"{os.getuid()}:{os.getgid()}", "-e", "HOME=/tmp", LAB_GO_IMAGE,
+            "nice", "-n", "19", "go", *arguments]
+
+
+def _lab_cpus(cpus: int) -> list[str]:
+    """Docker's flags for a container in the lab's share of the host: the CPUs the
+    cluster is bound to (host.pick_cores of what the lab may use), cpus of them at most.
+    None where that cannot be told: the container then runs at the lowest priority only."""
+    from . import cluster, host
+
+    try:
+        chosen = host.pick_cores(max(1, cluster.free()[0]), 0)
+    except Exception as e:  # noqa: BLE001  never a reason not to build
+        log.warning("the Go container runs on any CPU: %s", e)
+        return []
+    return ["--cpuset-cpus", chosen["cpus"], "--cpus", str(max(1, min(cpus, chosen["count"])))]
 
 
 def _record_image() -> None:
-    """Pulls the Go image if it is missing and records that in
-    ~/obgp-lab/installed.txt, so that uninstall removes what it pulled and
-    nothing that was there before."""
-    present = subprocess.run(["docker", "image", "inspect", GO_IMAGE], capture_output=True, timeout=120).returncode == 0
-    if not present:
+    """Tags the Go image under the lab's own name, pulled if it is missing, and
+    records that name in ~/obgp-lab/installed.txt: uninstall removes it and
+    nothing that was there before, not the shared name either."""
+    def present(image: str) -> bool:
+        return subprocess.run(["docker", "image", "inspect", image], capture_output=True, timeout=120).returncode == 0
+
+    if present(LAB_GO_IMAGE):
+        return
+    pulled = not present(GO_IMAGE)
+    if pulled:
         subprocess.run(["docker", "pull", "-q", GO_IMAGE], check=True, capture_output=True, timeout=1800)
-        from .uninstall import record
-        record(Path.home() / "obgp-lab", f"docker-image {GO_IMAGE}")
+    subprocess.run(["docker", "tag", GO_IMAGE, LAB_GO_IMAGE], check=True, capture_output=True, timeout=120)
+    from .uninstall import record
+    record(Path.home() / "obgp-lab", f"docker-image {LAB_GO_IMAGE}")
+    if pulled:  # the shared name only came with the pull: the image stays under the lab's
+        subprocess.run(["docker", "image", "rm", GO_IMAGE], capture_output=True, timeout=120)
 
 
 SOURCES = ("cmd/obgp-sim", "internal/pkg/obgpsim", "internal/pkg/table", "pkg/packet/bgp")
@@ -826,7 +854,7 @@ def binary() -> Path:
         cache.mkdir(parents=True, exist_ok=True)
         target = str(out) if shutil.which("go") else "/go/obgp-sim"
         # One job at the lowest priority: a case may need it while an experiment runs.
-        done = subprocess.run(["nice", "-n", "19", *_go(["build", "-p", "1", "-o", target, "./cmd/obgp-sim"])], cwd=ROOT,
+        done = subprocess.run(_go(["build", "-p", "1", "-o", target, "./cmd/obgp-sim"]), cwd=ROOT,
                               capture_output=True, text=True, timeout=1800, env={**os.environ, "CGO_ENABLED": "0"})
         if done.returncode:
             raise RuntimeError(f"building the simulator failed: {done.stderr.strip()[-500:]}")
@@ -1226,8 +1254,8 @@ def fuzz(target: str, hours: float, parallel: int) -> int:
     if target not in FUZZ_TARGETS:
         raise ValueError(f"unknown target {target}, known: {', '.join(FUZZ_TARGETS)}")
     args = _go(["test", "-tags", "obgpsim", "-run", "^$", "-fuzz", f"^{target}$", "-fuzztime", f"{int(hours * 3600)}s",
-                "-parallel", str(parallel), "./internal/pkg/obgpsim/"])
-    return subprocess.run(["nice", "-n", "19", *args], cwd=ROOT).returncode
+                "-parallel", str(parallel), "./internal/pkg/obgpsim/"], cpus=parallel)
+    return subprocess.run(args, cwd=ROOT).returncode
 
 
 SEARCH_HOURS = 6  # the longest a search may take, five routers in every family included

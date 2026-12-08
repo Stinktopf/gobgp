@@ -289,21 +289,32 @@ def parser() -> argparse.ArgumentParser:
     protocol.add_argument("--https", dest="http", action="store_false", help="HTTPS with a self-signed certificate")
     p.add_argument("--password-file", help="read initial password from a file, or reset it with reconfigure")
     p.add_argument("--purge", action="store_true", help="teardown/uninstall: also delete this checkout's private results")
+    p.add_argument("--docker", action="store_true", help="uninstall: also stop Docker, leave its group and purge the packages setup "
+                   "installed, after a question. Only interactive")
     p.add_argument("--branch", nargs="?", const="", help="update: switch to this branch on GitHub, the default one without a name")
     return p
 
 
 def main(argv=None) -> int:
+    os.umask(0o077)  # the lab's files are its user's only: settings, tokens, keys, results
     args = parser().parse_args(argv)
     interactive = sys.stdin.isatty() and not args.non_interactive
     if args.purge and args.action not in ("teardown", "uninstall"):
         parser().error("--purge is only valid with teardown or uninstall")
     if args.branch is not None and args.action != "update":
         parser().error("--branch is only valid with update")
+    if args.docker and args.action != "uninstall":
+        parser().error("--docker is only valid with uninstall")
+    if args.docker and not interactive:
+        parser().error("--docker asks first and never runs non-interactive")
+    if args.docker and input("Stop Docker, leave the group docker and purge the packages setup installed? "
+                             "Others on this host may use them. Type yes: ").strip().lower() != "yes":
+        ui.info("Nothing removed.")
+        return 1
     if not interactive:
         os.environ["GIT_TERMINAL_PROMPT"] = "0"
         os.environ["GIT_SSH_COMMAND"] = os.environ.get("GIT_SSH_COMMAND", "ssh") + " -oBatchMode=yes"
-    config.SETTINGS.mkdir(parents=True, exist_ok=True)
+    config.settings()
     if args.action == "watch":
         try:
             return service.watch()
@@ -401,7 +412,8 @@ def main(argv=None) -> int:
                     if args.action == "uninstall":
                         with step("Remove recorded installation changes"):
                             kept = uninstall.cleanup(config.ROOT, config.SETTINGS, Path.home() / "obgp-lab",
-                                                     lambda command: service.privileged(command, interactive), purge=args.purge)
+                                                     lambda command: service.privileged(command, interactive), purge=args.purge,
+                                                     docker=args.docker)
                         cluster.set_manually_stopped(False)
                         for item in kept:
                             ui.warning(f"Kept {item}")

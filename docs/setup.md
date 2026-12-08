@@ -21,6 +21,8 @@ All in `scripts/`.
 | Undo what setup installed | `./uninstall.sh` |
 
 - **Results:** teardown and uninstall keep them, the simulator's searches and the stars and notes too. `teardown --purge` deletes private results, `uninstall --purge` also the searches, stars and notes.
+- **Uninstall and Docker:** uninstall keeps Docker, your membership in its group and the packages setup installed, as others on the host may use them. `uninstall --docker` removes them after a question, only in an interactive run.
+- **Files:** the lab's files are readable by its user only. The routers' controllers are reached through a socket in `~/.config/obgp-lab/proxy`.
 - **Watchdog:** a crontab line restarts the web UI after a reboot or crash. Stop and teardown keep it off until Start.
 - **Restarts:** a result cut short by a shutdown, a restart of Docker or a lost cluster goes on by itself and
   plays the cut run again, once the host has run 15 minutes and Docker 5. The lab then starts only its own cluster.

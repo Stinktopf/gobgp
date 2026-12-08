@@ -33,7 +33,7 @@ def load() -> list[dict]:
 
 
 def _save(tokens: list[dict]) -> None:
-    file().parent.mkdir(parents=True, exist_ok=True)
+    """Under config.locked(file()), after a load in it: else a revoked token could come back."""
     config.write_atomic(file(), json.dumps(tokens, indent=2))
 
 
@@ -55,7 +55,8 @@ def create(name: str, scope: str, days: int, approval: bool = False) -> tuple[st
     now = int(time.time())
     entry = {"id": secrets.token_hex(4), "name": name, "scope": scope, "hash": _hash(token),
              "created": now, "expires": now + days * 86400 if days else None, "used": None, "approval": approval and scope == "control"}
-    _save([*load(), entry])
+    with config.locked(file()):
+        _save([*load(), entry])
     return token, entry
 
 
@@ -73,8 +74,7 @@ def limits() -> dict:
 def save_limits(queue_h: float) -> None:
     if not 0 <= queue_h <= 24 * 30:
         raise ValueError("Choose 0 to 720 hours.")
-    (config.SETTINGS / "agents.json").parent.mkdir(parents=True, exist_ok=True)
-    (config.SETTINGS / "agents.json").write_text(json.dumps({"queue_h": queue_h}))
+    config.write_atomic(config.settings() / "agents.json", json.dumps({"queue_h": queue_h}))
 
 
 def activity_file():
@@ -85,12 +85,12 @@ def record(action: str) -> None:
     """Notes what the agent of this request did, the newest last."""
     token = caller.get()
     line = json.dumps({"t": int(time.time()), "token": token["name"] if token else None, "action": action})
-    try:
-        lines = activity_file().read_text().splitlines()[-(KEPT - 1):]
-    except OSError:
-        lines = []
-    activity_file().parent.mkdir(parents=True, exist_ok=True)
-    activity_file().write_text("\n".join([*lines, line]) + "\n")
+    with config.locked(activity_file()):
+        try:
+            lines = activity_file().read_text().splitlines()[-(KEPT - 1):]
+        except OSError:
+            lines = []
+        config.write_atomic(activity_file(), "\n".join([*lines, line]) + "\n")
 
 
 def activity(n: int = 8) -> list[dict]:
@@ -104,7 +104,8 @@ def activity(n: int = 8) -> list[dict]:
 
 def revoke(token_id: str) -> None:
     """Revokes a token, and the download token made with it."""
-    _save([t for t in load() if token_id not in (t["id"], t.get("for"))])
+    with config.locked(file()):
+        _save([t for t in load() if token_id not in (t["id"], t.get("for"))])
 
 
 def download_token(owner: dict) -> str:
@@ -113,8 +114,15 @@ def download_token(owner: dict) -> str:
     token = PREFIX + secrets.token_urlsafe(32)
     entry = {"id": secrets.token_hex(4), "name": f"Downloads, {owner['name']}"[:60], "scope": DOWNLOAD, "for": owner["id"],
              "hash": _hash(token), "created": int(time.time()), "expires": owner.get("expires"), "used": None, "approval": False}
-    _save([*(t for t in load() if t.get("for") != owner["id"]), entry])
+    with config.locked(file()):
+        _save([*(t for t in load() if t.get("for") != owner["id"]), entry])
     return token
+
+
+def valid(token_id: str) -> dict | None:
+    """The record of a token that is neither revoked nor expired."""
+    entry = next((t for t in load() if t["id"] == token_id), None)
+    return entry if entry and not (entry["expires"] and entry["expires"] < time.time()) else None
 
 
 def check(authorization: str | None) -> dict | None:
@@ -123,13 +131,14 @@ def check(authorization: str | None) -> dict | None:
     if scheme.lower() != "bearer" or not token.startswith(PREFIX):
         return None
     digest, now = _hash(token), int(time.time())
-    tokens = load()
-    for entry in tokens:
-        if hmac.compare_digest(entry["hash"], digest):
-            if entry["expires"] and entry["expires"] < now:
+    entry = next((e for e in load() if hmac.compare_digest(e["hash"], digest)), None)
+    if not entry or (entry["expires"] and entry["expires"] < now):
+        return None
+    if not entry["used"] or now - entry["used"] > USED_EVERY_S:
+        with config.locked(file()):  # loaded again: only its last use changes, a token revoked meanwhile stays gone
+            tokens = load()
+            if not (entry := next((e for e in tokens if e["id"] == entry["id"]), None)):
                 return None
-            if not entry["used"] or now - entry["used"] > USED_EVERY_S:
-                entry["used"] = now
-                _save(tokens)
-            return entry
-    return None
+            entry["used"] = now
+            _save(tokens)
+    return entry

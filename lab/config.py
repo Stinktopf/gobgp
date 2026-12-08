@@ -5,10 +5,13 @@ the daemon, a number of times. Topologies and scenarios are referenced by
 name; a result keeps copies of them, so later edits do not change it.
 """
 
+import contextlib
+import fcntl
 import math
 import os
 import re
 import tempfile
+import threading
 import urllib.request
 from pathlib import Path
 from typing import ClassVar, Literal
@@ -21,6 +24,32 @@ DIRECTORY = ROOT / "experiments"
 SETTINGS = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "obgp-lab"
 # Names of topologies, scenarios and experiments; routers are Kubernetes services.
 NAME = re.compile(r"[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?")
+
+
+def settings() -> Path:
+    """The settings folder, made if missing. Only its owner may enter it: it holds
+    passwords, tokens, keys and the proxy to the routers."""
+    SETTINGS.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if SETTINGS.stat().st_mode & 0o077:
+        SETTINGS.chmod(0o700)
+    return SETTINGS
+
+
+_locks: dict[Path, threading.Lock] = {}
+_locks_guard = threading.Lock()
+
+
+@contextlib.contextmanager
+def locked(path: Path):
+    """One writer of a file at a time, of the web, MCP and the command line alike.
+    Hold it from load to save, so that no change of another writer gets lost.
+    Not reentrant."""
+    settings() if path.parent == SETTINGS else path.parent.mkdir(parents=True, exist_ok=True)
+    with _locks_guard:
+        lock = _locks.setdefault(path, threading.Lock())
+    with lock, open(path.with_suffix(".lock"), "w") as f:
+        fcntl.flock(f, fcntl.LOCK_EX)
+        yield
 
 
 def load_yaml(text: str):
@@ -62,7 +91,7 @@ def host_settings() -> dict:
 def save_host(values: dict) -> None:
     """Saves the settings of the host, without those at their default."""
     data = {k: int(v) for k, v in values.items() if v is not None and HOST_DEFAULTS.get(k) != int(v)}
-    SETTINGS.mkdir(parents=True, exist_ok=True)
+    settings()
     (SETTINGS / "host.yaml").write_text(yaml.safe_dump(data, sort_keys=False) if data else "")
 
 

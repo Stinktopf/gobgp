@@ -5,7 +5,7 @@ The password hash and the signing secret are stored in
 initial password and writes it to initial-password next to it, readable
 only by the lab's user; it has to be changed at the first sign-in, in
 the settings or with `lab passwd`. Changing the password invalidates all
-sessions.
+sessions, signing out the one session.
 """
 
 import hashlib
@@ -32,11 +32,11 @@ def initial_file():
 def set_password(password: str, initial: bool = False) -> None:
     salt = os.urandom(16)
     digest = hashlib.scrypt(password.encode(), salt=salt, n=2**14, r=8, p=1)
-    settings = load() or {}
-    settings.update(password=f"scrypt${salt.hex()}${digest.hex()}", secret=settings.get("secret") or secrets.token_hex(32),
-                    initial=initial)
-    file().parent.mkdir(parents=True, exist_ok=True)
-    config.write_atomic(file(), json.dumps(settings, indent=2))  # owner only, never half written
+    with config.locked(file()):
+        settings = load() or {}
+        settings.update(password=f"scrypt${salt.hex()}${digest.hex()}", secret=settings.get("secret") or secrets.token_hex(32),
+                        initial=initial, revoked={})  # the new password signs every session out anyway
+        config.write_atomic(file(), json.dumps(settings, indent=2))  # owner only, never half written
     if not initial:
         initial_file().unlink(missing_ok=True)
 
@@ -71,20 +71,38 @@ def check_password(password: str, settings: dict) -> bool:
     return hmac.compare_digest(candidate.hex(), digest)
 
 
-def _sign(expires: int, settings: dict) -> str:
-    message = f"{expires}.{settings['password']}".encode()
+def _sign(expires: int, nonce: str, settings: dict) -> str:
+    message = f"{expires}.{nonce}.{settings['password']}".encode()
     return hmac.new(bytes.fromhex(settings["secret"]), message, hashlib.sha256).hexdigest()
 
 
 def issue(settings: dict) -> str:
-    expires = int(time.time()) + MAX_AGE
-    return f"{expires}.{_sign(expires, settings)}"
+    """A session: when it expires, its own nonce, which signing out revokes, and the signature."""
+    expires, nonce = int(time.time()) + MAX_AGE, secrets.token_hex(8)
+    return f"{expires}.{nonce}.{_sign(expires, nonce, settings)}"
+
+
+def revoke(token: str | None) -> None:
+    """Signs a session out on the server, too: its cookie is no use anymore, also where it was copied."""
+    try:
+        expires, nonce, _ = (token or "").split(".")
+        int(expires)
+    except ValueError:
+        return
+    with config.locked(file()):
+        if not (settings := load()):
+            return
+        now = time.time()
+        revoked = {n: e for n, e in (settings.get("revoked") or {}).items() if e > now}  # expired ones need no entry
+        settings["revoked"] = {**revoked, nonce: int(expires)}
+        config.write_atomic(file(), json.dumps(settings, indent=2))
 
 
 def valid(token: str | None, settings: dict) -> bool:
     try:
-        expires, signature = token.split(".")
-        return int(expires) > time.time() and hmac.compare_digest(signature, _sign(int(expires), settings))
+        expires, nonce, signature = token.split(".")
+        return (int(expires) > time.time() and nonce not in (settings.get("revoked") or {})
+                and hmac.compare_digest(signature, _sign(int(expires), nonce, settings)))
     except (AttributeError, ValueError):
         return False
 

@@ -158,18 +158,20 @@ def test_only_the_recorded_watchdog_lines_leave_the_crontab(installation, own_cr
     assert lines[0] == "@daily mine" and len(lines) == 3 and all("other-checkout" in line for line in lines[1:])
 
 
-def test_a_pulled_go_image_goes_unless_in_use(installation, monkeypatch):
+def test_the_go_image_goes_by_the_labs_name_only_and_unless_in_use(installation, monkeypatch):
     root, settings, base = installation
     calls = []
     def run(command, **kw):
-        calls.append(command[:3])
+        calls.append(command)
         in_use = command[:3] == ["docker", "image", "rm"]
         return SimpleNamespace(returncode=1 if in_use else 0)
     monkeypatch.setattr(uninstall.shutil, "which", lambda tool: "/usr/bin/" + tool)
     monkeypatch.setattr(uninstall.subprocess, "run", run)
-    uninstall.record(base, "docker-image golang:1.24")
+    uninstall.record(base, "docker-image golang:1.24")  # an older installation recorded the shared name: it stays
+    uninstall.record(base, "docker-image obgp-lab/golang:1.24")
     kept = uninstall.cleanup(root, settings, base, no_sudo)
-    assert ["docker", "image", "rm"] in calls and "Docker image golang:1.24 (still in use)" in kept
+    assert [c[-1] for c in calls if c[:3] == ["docker", "image", "rm"]] == ["obgp-lab/golang:1.24"]
+    assert "Docker image obgp-lab/golang:1.24 (still in use)" in kept
 
 
 def test_images_of_others_keep_host_changes_but_the_labs_own_do_not(installation, monkeypatch):
@@ -178,13 +180,33 @@ def test_images_of_others_keep_host_changes_but_the_labs_own_do_not(installation
     images = ["gcr.io/k8s-minikube/kicbase:v0.0.48", "golang:1.24", "postgres:16"]
     monkeypatch.setattr(uninstall, "output", lambda command: "" if command[1] == "ps" else "\n".join(images))
     kept = []
-    uninstall.undo_host(["package docker.io 1.0", "docker-image golang:1.24"], base, no_sudo, kept)
+    uninstall.undo_host(["package docker.io 1.0", "docker-image golang:1.24"], base, no_sudo, kept, docker=True)
     assert kept == ["host changes (other Docker images exist)"]
     images.pop()  # only the lab's: kicbase and the Go image it pulled
     monkeypatch.setattr(uninstall, "remove_packages", lambda packages, privileged, kept: kept.append("removed"))
     kept = []
-    uninstall.undo_host(["package docker.io 1.0", "docker-image golang:1.24"], base, no_sudo, kept)
+    uninstall.undo_host(["package docker.io 1.0", "docker-image golang:1.24"], base, no_sudo, kept, docker=True)
     assert kept == ["removed"]
+
+
+def test_docker_its_group_and_the_packages_stay_without_the_flag(installation, monkeypatch):
+    _, _, base = installation
+    monkeypatch.setattr(uninstall.shutil, "which", lambda _: "/usr/bin/docker")
+    monkeypatch.setattr(uninstall, "output", lambda command: "")
+    monkeypatch.setattr(uninstall, "remove_packages", lambda packages, privileged, kept: kept.append("removed"))
+    done, kept = [], []
+    uninstall.undo_host(["package docker.io 1.0", "docker-group me", "docker-started 5"], base, done.append, kept)
+    assert done == [] and kept == [uninstall.DOCKER_KEPT]
+
+
+def test_the_docker_flag_never_runs_without_a_person(monkeypatch, capsys):
+    from lab import lifecycle
+
+    with pytest.raises(SystemExit):
+        lifecycle.main(["uninstall", "--docker", "--non-interactive"])
+    assert "never runs non-interactive" in capsys.readouterr().err
+    with pytest.raises(SystemExit):
+        lifecycle.main(["teardown", "--docker"])
 
 
 def test_every_settings_file_of_the_lab_is_known_and_searches_stay_unless_purged(installation):

@@ -1,6 +1,7 @@
 """Deploying routers: progress, the watch on the Kubernetes API, batches."""
 
 import json
+import os
 import threading
 import time
 
@@ -340,3 +341,45 @@ def test_a_topology_too_large_for_the_neighbour_table_ends_before_any_pod(deploy
     monkeypatch.setattr(cluster, "neigh_table", lambda: (100, 65536))
     calls, _ = deploying(64)
     assert calls
+
+
+FAKE_PROXY = """#!/usr/bin/env python3
+import http.server, socketserver, sys
+path = next(a.split("=", 1)[1] for a in sys.argv if a.startswith("--unix-socket="))
+
+class Handler(http.server.BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+    def do_GET(self):
+        body = ('{"path": "%s", "host": "%s"}' % (self.path, self.headers["host"])).encode()
+        self.send_response(200)
+        self.send_header("content-length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+class Server(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
+    daemon_threads = True
+
+server = Server(path, Handler)
+print("Starting to serve on " + path, flush=True)
+server.serve_forever()
+"""
+
+
+def test_the_routers_are_reached_over_a_socket_only_the_lab_user_can_enter(tmp_path, monkeypatch):
+    tools = tmp_path / "fake"
+    tools.mkdir()
+    (tools / "kubectl").write_text(FAKE_PROXY)
+    (tools / "kubectl").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tools}:{os.environ['PATH']}")
+    monkeypatch.setattr(config, "SETTINGS", tmp_path / "s")
+    routers = cluster.Routers()
+    try:
+        routers.pods["a"] = "a-pod"
+        assert routers.get("a", "/state") == {"path": "/api/v1/namespaces/lab/pods/a-pod:8080/proxy/state", "host": "localhost"}
+        assert (tmp_path / "s").stat().st_mode & 0o777 == 0o700 and routers.socket.parent.stat().st_mode & 0o777 == 0o700
+        assert routers.socket.exists()
+    finally:
+        routers.close()
+    assert not routers.socket.exists()

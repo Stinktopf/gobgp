@@ -20,7 +20,7 @@ from .. import agent, approvals, auth, context, tokens
 from ..cluster_control import save_gpu_quiet, save_idle
 from ..common import back, created, jobs
 from ..context import render
-from .login import sign_in
+from .login import sign_in, throttle
 
 router = APIRouter()
 
@@ -259,8 +259,13 @@ def settings_zenodo(sandbox: str = Form(""), real: str = Form(""), action: str =
 
 @router.post("/settings/password")
 def settings_password(request: Request, current: str = Form(""), new: str = Form(""), repeat: str = Form("")):
+    client = request.client.host if request.client else "?"
+    if wait := throttle.locked(client):  # as at the sign-in: a stolen session guesses no faster here
+        return RedirectResponse(f"/settings?{urlencode({'error': f'Too many attempts, wait {int(wait) + 1} s.'})}#password", 303)
     if not auth.check_password(current, auth.load()):
+        throttle.failed(client)
         return RedirectResponse(f"/settings?{urlencode({'error': 'The current password is wrong.'})}#password", 303)
+    throttle.succeeded(client)
     if len(new) < 10 or new != repeat:
         error = "The new password needs at least 10 characters, and both entries must match."
         return RedirectResponse(f"/settings?{urlencode({'error': error})}#password", 303)

@@ -21,8 +21,10 @@ export PATH
 [ "$(id -u)" -ne 0 ] || { echo "Run setup as your normal user. It uses sudo where needed." >&2; exit 1; }
 interactive=no
 if [ -t 0 ] && [ "${OBGP_NONINTERACTIVE:-0}" != 1 ]; then interactive=yes; fi
+# The lab's own files are its user's only. What it installs for the system keeps the usual modes.
+umask 077
 as_root() {
-  if [ "$interactive" = yes ]; then sudo "$@"; else sudo -n "$@"; fi
+  (umask 022; if [ "$interactive" = yes ]; then sudo "$@"; else sudo -n "$@"; fi)
 }
 mkdir -p "$bin"
 touch "$log"

@@ -1,11 +1,12 @@
 """Signing in and out."""
 
-from urllib.parse import urlencode, urlsplit
+from urllib.parse import urlencode
 
 from fastapi import APIRouter, Form, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 
 from .. import auth
+from ..common import local
 from ..context import render
 
 router = APIRouter()
@@ -15,13 +16,6 @@ throttle = auth.Throttle()  # slows down password guessing
 def sign_in(request: Request, response: Response) -> None:
     response.set_cookie(auth.COOKIE, auth.issue(auth.load()), max_age=auth.MAX_AGE, httponly=True,
                         secure=request.url.scheme == "https", samesite="strict")
-
-
-def local(path: str) -> str:
-    """A path of the lab itself to go to after signing in, "/" for anything else: no other host, no scheme."""
-    if not path.startswith("/") or path.startswith("//") or "\\" in path or urlsplit(path).netloc or urlsplit(path).scheme:
-        return "/"
-    return path
 
 
 def again(path: str, error: str) -> str:
@@ -50,7 +44,8 @@ def login(request: Request, password: str = Form(), next: str = Form("/")):
 
 
 @router.post("/logout")
-def logout():
+def logout(request: Request):
+    auth.revoke(request.cookies.get(auth.COOKIE))
     response = RedirectResponse("/login", 303)
     response.delete_cookie(auth.COOKIE)
     return response

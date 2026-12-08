@@ -4,6 +4,7 @@ import ctypes
 import fcntl
 import functools
 import hashlib
+import itertools
 import json
 import logging
 import os
@@ -11,6 +12,7 @@ import platform
 import re
 import select
 import signal
+import socket
 import subprocess
 import tempfile
 import threading
@@ -20,6 +22,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import requests
+import urllib3
 from requests.adapters import HTTPAdapter
 
 from . import config
@@ -918,8 +921,62 @@ def _die_with_parent() -> None:
     ctypes.CDLL(None, use_errno=True).prctl(1, signal.SIGTERM)  # PR_SET_PDEATHSIG
 
 
+class _UnixConnection(urllib3.connection.HTTPConnection):
+    """A connection to an HTTP server on a Unix socket."""
+
+    def __init__(self, path: str, *args, **kwargs) -> None:
+        super().__init__("localhost", *args, **kwargs)
+        self.socket_path = path
+
+    def _new_conn(self) -> socket.socket:
+        sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        if isinstance(self.timeout, int | float):
+            sock.settimeout(self.timeout)
+        try:
+            sock.connect(self.socket_path)
+        except OSError as e:
+            sock.close()
+            raise urllib3.exceptions.NewConnectionError(self, f"{self.socket_path}: {e}") from e
+        return sock
+
+
+class _UnixPool(urllib3.HTTPConnectionPool):
+    def __init__(self, path: str, **kwargs) -> None:
+        super().__init__("localhost", **kwargs)
+        self.socket_path = path
+
+    def _new_conn(self) -> _UnixConnection:
+        self.num_connections += 1
+        return _UnixConnection(self.socket_path, timeout=self.timeout.connect_timeout)
+
+
+class UnixAdapter(HTTPAdapter):
+    """Requests over a Unix socket, whatever host the URL names."""
+
+    def __init__(self, path: str, pool_maxsize: int) -> None:
+        super().__init__(pool_maxsize=pool_maxsize)
+        self.pool = _UnixPool(path, maxsize=pool_maxsize)
+
+    def get_connection_with_tls_context(self, request, verify, proxies=None, cert=None):
+        return self.pool
+
+    def request_url(self, request, proxies) -> str:
+        return request.path_url
+
+    def close(self) -> None:
+        self.pool.close()
+        super().close()
+
+
+_proxies = itertools.count()
+
+
 class Routers:
     """HTTP access to the router controllers through a single kubectl proxy.
+
+    The proxy listens on a Unix socket in the settings folder, which only the
+    lab's user may enter: other users of a shared host cannot reach the
+    controllers through it. It passes only the controllers of the lab's pods.
 
     The proxy ends with the lab, however that ends. If it ends on its own,
     e.g. when the API server restarts, requests fail until ensure() starts
@@ -933,24 +990,27 @@ class Routers:
 
     def __init__(self) -> None:
         self.proxy: subprocess.Popen | None = None
+        folder = config.settings() / "proxy"
+        folder.mkdir(mode=0o700, exist_ok=True)
+        folder.chmod(0o700)
+        self.socket = folder / f"{os.getpid()}-{next(_proxies)}.sock"  # one per Routers, in case two run at once
         self.session = requests.Session()
-        self.session.mount("http://", HTTPAdapter(pool_maxsize=self.CONNECTIONS))
+        self.session.mount("http://", UnixAdapter(str(self.socket), self.CONNECTIONS))
+        self.base = f"http://localhost/api/v1/namespaces/{NAMESPACE}/pods"
         self.pods: dict[str, str] = {}
         self._start()
 
     def _start(self) -> None:
-        # On a shared host anyone can reach a port on 127.0.0.1: the proxy passes only the controllers of the lab's pods,
-        # not the cluster with the lab's rights.
         accept = f"--accept-paths=^/api/v1/namespaces/{NAMESPACE}/pods/[^/]+/proxy/.*$"
-        proxy = subprocess.Popen(["kubectl", "--context", PROFILE, "proxy", "--port=0", accept], stdout=subprocess.PIPE,
-                                 text=True, preexec_fn=_die_with_parent)
+        self.socket.unlink(missing_ok=True)  # left by a proxy that ended, kubectl does not listen on it again
+        proxy = subprocess.Popen(["kubectl", "--context", PROFILE, "proxy", f"--unix-socket={self.socket}", accept],
+                                 stdout=subprocess.PIPE, text=True, preexec_fn=_die_with_parent)
         ready, _, _ = select.select([proxy.stdout], [], [], self.START_S)
         line = proxy.stdout.readline() if ready else ""
-        if not (match := re.search(r":(\d+)", line)):
+        if "Starting to serve" not in line:
             _end(proxy)
             raise LabError(f"kubectl proxy did not start: {line!r}")
         self.proxy = proxy
-        self.base = f"http://127.0.0.1:{match.group(1)}/api/v1/namespaces/{NAMESPACE}/pods"
 
     def ensure(self) -> None:
         """Starts the proxy again if it ended."""
@@ -961,6 +1021,7 @@ class Routers:
         self.session.close()
         if self.proxy:
             _end(self.proxy)
+        self.socket.unlink(missing_ok=True)
 
     def _url(self, router: str, path: str) -> str:
         if self.proxy.poll() is not None:

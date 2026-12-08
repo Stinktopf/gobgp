@@ -6,7 +6,7 @@ import re
 from collections import defaultdict
 from datetime import datetime
 from pathlib import Path
-from urllib.parse import parse_qsl, urlencode, urlparse
+from urllib.parse import parse_qsl, urlencode, urlparse, urlsplit
 
 from fastapi import HTTPException, Request
 from fastapi.responses import HTMLResponse, Response
@@ -191,10 +191,17 @@ def metrics_of(dataset: Dataset) -> dict:
     return METRICS if checked else {k: v for k, v in METRICS.items() if k != "checks"}
 
 
+def local(path: str, default: str = "/") -> str:
+    """A path of the lab itself to go to, default for anything else: no other host, no scheme."""
+    if not path.startswith("/") or path.startswith("//") or "\\" in path or urlsplit(path).netloc or urlsplit(path).scheme:
+        return default
+    return path
+
+
 def back(request: Request, default: str) -> str:
     """The page a form was posted from, to return to it."""
     referer = urlparse(request.headers.get("referer", ""))
-    return referer.path + (f"?{referer.query}" if referer.query else "") if referer.path.startswith("/") else default
+    return local(referer.path + (f"?{referer.query}" if referer.query else ""), default)
 
 
 def duration(seconds: float | None) -> str:

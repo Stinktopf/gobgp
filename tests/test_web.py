@@ -126,6 +126,11 @@ def test_settings(client):
     assert notify.load() == {}
     wrong = client.post("/settings/password", data={"current": "nope", "new": "long-enough", "repeat": "long-enough"}, follow_redirects=False)
     assert "wrong" in wrong.headers["location"]
+    # As at the sign-in, a wrong password slows down the next attempt.
+    again = client.post("/settings/password", data={"current": "test-password", "new": "long-enough", "repeat": "long-enough"}, follow_redirects=False)
+    assert "wait" in again.headers["location"]
+    from lab.web.routes import login
+    login.throttle.failures.clear()
     client.post("/settings/password", data={"current": "test-password", "new": "long-enough", "repeat": "long-enough"})
     from lab.web import auth
     assert auth.check_password("long-enough", auth.load())
@@ -1293,3 +1298,29 @@ def test_a_new_benchmark_starts_from_the_workload_of_performance_scale_against_t
                      ("connect_retry", "5"), ("interval", "1"), ("stable_s", "5"), ("topologies", "noble-eu"), ("scenarios", "fill-60"),
                      ("bench_baseline", "abcd1234"), ("bench_candidates", "fast"), ("bench_modes", "bgp"), ("bench_router", "busiest")])
     assert experiment_pages.parse_builder(form).description == "fast against abcd1234 on noble-eu, every mode."
+
+
+def test_signing_out_revokes_the_session_also_where_its_cookie_was_copied(client):
+    from fastapi.testclient import TestClient
+
+    from lab.web import auth
+
+    copy = TestClient(client.app)
+    copy.cookies.set(auth.COOKIE, client.cookies.get(auth.COOKIE))
+    assert copy.get("/settings", follow_redirects=False).status_code == 200
+    client.post("/logout")
+    assert copy.get("/settings", follow_redirects=False).headers["location"].startswith("/login")
+
+
+def test_a_form_returns_only_to_a_page_of_the_lab():
+    from types import SimpleNamespace
+
+    from lab.web.common import back
+
+    def posted_from(referer):
+        return back(SimpleNamespace(headers={"referer": referer}), "/results")
+
+    assert posted_from("http://testserver/results/x?tab=runs") == "/results/x?tab=runs"
+    assert posted_from("http://testserver//evil.example/x") == "/results"
+    assert posted_from("http://testserver/\\evil.example") == "/results"
+    assert posted_from("") == "/results"

@@ -76,6 +76,8 @@ def app(lab_files, monkeypatch):
     monkeypatch.setattr(web, "warm_up", lambda: None)  # analyses on demand only
     monkeypatch.setattr(web, "watch_updates", lambda: None)  # no GitHub in the tests
     monkeypatch.setattr(cluster.Cluster, "_profile", lambda self: None)  # no minikube either: no cluster yet
+    from lab.web.routes import login
+    monkeypatch.setattr(login.throttle, "failures", {})  # no wrong password of another test slows this one down
     return web.create_app()
 
 

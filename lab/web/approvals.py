@@ -27,7 +27,6 @@ def load() -> list[dict]:
 def _save(entries: list[dict]) -> None:
     now = time.time()
     entries = [e for e in entries if e["state"] == "waiting" or now - e.get("decided", now) < KEPT_S]
-    file().parent.mkdir(parents=True, exist_ok=True)
     config.write_atomic(file(), json.dumps(entries, indent=2))
 
 
@@ -37,7 +36,8 @@ def propose(token: dict, call: str, args: dict, text: str, details: str = "", wh
     makes the approval fail."""
     entry = {"id": secrets.token_hex(4), "token": token["id"], "by": token["name"], "call": call, "args": args,
              "text": text, "details": details, "why": why, "fingerprint": fingerprint, "created": int(time.time()), "state": "waiting"}
-    _save([*load(), entry])
+    with config.locked(file()):
+        _save([*load(), entry])
     return entry
 
 
@@ -74,8 +74,21 @@ def blocked(entry: dict) -> str:
 
 def settle(action_id: str, state: str, outcome: str) -> None:
     """Notes how an action ended: done, failed or rejected."""
-    entries = load()
-    for e in entries:
-        if e["id"] == action_id:
-            e.update(state=state, outcome=outcome, decided=int(time.time()))
-    _save(entries)
+    with config.locked(file()):
+        entries = load()
+        for e in entries:
+            if e["id"] == action_id:
+                e.update(state=state, outcome=outcome, decided=int(time.time()))
+        _save(entries)
+
+
+def take(action_id: str) -> dict | None:
+    """The action, moved from waiting to running, or None if it waits no more:
+    a person who approves twice runs it once."""
+    with config.locked(file()):
+        entries = load()
+        entry = next((e for e in entries if e["id"] == action_id and e["state"] == "waiting"), None)
+        if entry:
+            entry.update(state="running", decided=int(time.time()))  # settled when it ends, dropped after a week if it never does
+            _save(entries)
+        return entry

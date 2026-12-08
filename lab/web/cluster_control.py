@@ -16,13 +16,13 @@ def _policy() -> dict:
 
 
 def _save_policy(key: str, minutes: int) -> None:
-    try:
-        policy = _policy()
-        policy = policy if isinstance(policy, dict) else {}
-    except (OSError, ValueError):
-        policy = {}
-    config.SETTINGS.mkdir(parents=True, exist_ok=True)
-    write_atomic(config.SETTINGS / "cluster-policy.json", json.dumps({**policy, key: minutes}))
+    with config.locked(config.SETTINGS / "cluster-policy.json"):
+        try:
+            policy = _policy()
+            policy = policy if isinstance(policy, dict) else {}
+        except (OSError, ValueError):
+            policy = {}
+        write_atomic(config.SETTINGS / "cluster-policy.json", json.dumps({**policy, key: minutes}))
 
 
 def idle_minutes() -> int:
@@ -215,7 +215,7 @@ class ClusterControl:
         """The cluster has work now: its idle time begins anew, on disk at most every 30 s."""
         self.idle_since = time.monotonic()
         if (busy_seen() or 0) < time.time() - 30:
-            config.SETTINGS.mkdir(parents=True, exist_ok=True)
+            config.settings()
             write_atomic(busy_file(), str(time.time()))
 
     def idle(self) -> None:

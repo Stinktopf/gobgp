@@ -49,7 +49,7 @@ def matches(state: dict) -> bool:
 
 
 def save(state: dict) -> None:
-    config.SETTINGS.mkdir(parents=True, exist_ok=True)
+    config.settings()
     write_atomic(state_file(), json.dumps(state))
 
 
@@ -117,7 +117,7 @@ def settings_of(proc: Path) -> str | None:
 
 @contextmanager
 def register(args):
-    config.SETTINGS.mkdir(parents=True, exist_ok=True)
+    config.settings()
     with (config.SETTINGS / "serve.lock").open("a+") as lock:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)

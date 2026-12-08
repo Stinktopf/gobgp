@@ -1,6 +1,7 @@
 #!/bin/sh
 # Internal dispatcher. No dependency/network work during start, stop or teardown.
 set -eu
+umask 077  # the lab's files are its user's only: settings, tokens, keys, results
 repo="$(cd "$(dirname "$0")/../.." && pwd)"
 PATH="$HOME/obgp-lab/bin:$HOME/.local/bin:$PATH"
 export PATH

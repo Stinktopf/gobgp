@@ -160,20 +160,46 @@ def _clean(s: dict) -> None:
                           "Commit or discard them on the server first.")
 
 
-def update(root: Path = ROOT, sync: bool = True, allow_current: bool = False) -> str:
+def target(branch: str = "", root: Path = ROOT) -> str:
+    """The full commit an update, or a switch to the branch, would move the lab to now, after a fetch:
+    a person approves exactly that one. UpdateError if there is none."""
+    s = status(fetch=True, root=root)
+    if s["problem"] and not s["resettable"]:
+        raise UpdateError(s["problem"])
+    remote = _remote(s["branch"] or "HEAD", root)
+    branch = branch or s["branch"] or next((b["name"] for b in s["branches"] if b["default"]), None)
+    if not branch:
+        raise UpdateError("GitHub does not say which branch is its default.")
+    try:
+        return git("rev-parse", "--verify", "--quiet", f"{remote}/{branch}^{{commit}}", root=root)
+    except UpdateError:
+        raise UpdateError(f"GitHub has no branch {branch}.") from None
+
+
+def _expected(ref: str, expect: str | None, root: Path) -> str:
+    """The commit of ref, which must be expect if that is given."""
+    commit = git("rev-parse", "--verify", f"{ref}^{{commit}}", root=root)
+    if expect and commit != expect:
+        raise UpdateError(f"{ref} moved on GitHub since the update was asked for. Ask again.")
+    return commit
+
+
+def update(root: Path = ROOT, sync: bool = True, allow_current: bool = False, expect: str | None = None) -> str:
     """Takes the new commits of the branch and the dependencies they need;
-    returns the commit the lab is at then. UpdateError says why not."""
+    returns the commit the lab is at then. With expect, exactly that commit,
+    refused if the branch on GitHub is elsewhere. UpdateError says why not."""
     s = status(fetch=True, root=root)
     if s["problem"]:
         raise UpdateError(s["problem"] + (" Switch to a branch on GitHub to continue." if s["resettable"] else ""))
     upstream = f"{_remote(s['branch'], root)}/{s['branch']}"
+    commit = _expected(upstream, expect, root)
     _settle(s, root, upstream)
     _clean(s)
     if s["ahead"]:
         raise UpdateError(f"The lab has {s['ahead']} commits GitHub does not have. Push them, or switch to a branch on GitHub.")
     if not s["behind"] and not allow_current:
         raise UpdateError("The lab is up to date.")
-    git("merge", "--ff-only", upstream, root=root)
+    git("merge", "--ff-only", commit, root=root)
     _sync(root, sync)
     return git("rev-parse", "--short", "HEAD", root=root)
 
@@ -186,9 +212,9 @@ def _has_switch(ref: str, root: Path) -> bool:
         return False
 
 
-def switch(branch: str | None = None, root: Path = ROOT, sync: bool = True) -> str:
+def switch(branch: str | None = None, root: Path = ROOT, sync: bool = True, expect: str | None = None) -> str:
     """Moves the lab to a branch on GitHub, the default one without a name,
-    only without local changes. The old commit stays as a branch
+    only without local changes. With expect, only if the branch is at that commit. The old commit stays as a branch
     lab-backup-<commit>, results and settings are not in Git and stay.
     Returns the new commit."""
     s = status(fetch=True, root=root)
@@ -201,6 +227,7 @@ def switch(branch: str | None = None, root: Path = ROOT, sync: bool = True) -> s
         raise UpdateError("GitHub does not say which branch is its default.")
     if branch not in names:
         raise UpdateError(f"GitHub has no branch {branch}.")
+    _expected(f"{remote}/{branch}", expect, root)
     _settle(s, root, f"{remote}/{branch}")
     _clean(s)
     old = git("rev-parse", "--short", "HEAD", root=root)

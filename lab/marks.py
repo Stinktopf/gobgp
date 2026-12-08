@@ -8,11 +8,8 @@ person or an agent alike. An object deleted takes its marks along, a search
 those of its cases as well. Marks stay out of downloads unless asked for.
 """
 
-import contextlib
-import fcntl
 import json
 import secrets
-import threading
 from datetime import UTC, datetime
 
 from . import config
@@ -23,20 +20,13 @@ TEXT_MAX = 2000  # characters of a note
 COLORS = ("yellow", "pink", "blue", "violet", "orange")  # of a slip, to tell notes apart; done ones are green
 NOTES_MAX = 100  # notes of one object
 
-_lock = threading.Lock()
-
-
 def file():
     return config.SETTINGS / "marks.json"
 
 
-@contextlib.contextmanager
 def _locked():
     """One writer at a time, of the web, MCP and the command line alike."""
-    file().parent.mkdir(parents=True, exist_ok=True)
-    with _lock, open(file().with_suffix(".lock"), "w") as f:
-        fcntl.flock(f, fcntl.LOCK_EX)
-        yield
+    return config.locked(file())
 
 
 def _load() -> dict:

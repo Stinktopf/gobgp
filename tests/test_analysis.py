@@ -374,6 +374,23 @@ def test_loops_on_the_way_are_timed_from_the_next_hops_sampled_on_change():
     assert analysis.loops_on_the_way(dataset, RunKey("t", "v", "s", 1), {}, {"a": [{"t": 1.0, "hops": ""}]}, 0.0, 10.0) is None
 
 
+def test_routes_lost_on_the_way_count_a_router_without_a_route_that_holds_one_at_the_end():
+    routers = {r: {"asn": n, "neighbors": []} for n, r in enumerate(("o", "a", "b"), 64600)}
+    dataset = type("D", (), {"topology": lambda self, name: {"routers": routers}})()
+    p, q = "10.0.0.0/24", "10.0.1.0/24"
+    # p: a loses its route at 2 s, nobody forwards to it, and b's path reaches it at 2.5 s: no black hole, a lost
+    # route of 0.5 s. b loses p from 3 s to 4 s while a forwards to it. q: b has none from 1 s to the end, unreached.
+    own = {"o": [{"t": 0.5, "hops": f"{p}=. {q}=."}],
+           "a": [{"t": 1.0, "hops": f"{p}=o| {q}=o|"}, {"t": 2.0, "hops": f"{p}=-"}, {"t": 2.5, "hops": f"{p}=b|"}],
+           "b": [{"t": 1.0, "hops": f"{p}=o| {q}=-"}, {"t": 3.0, "hops": f"{p}=-"}, {"t": 4.0, "hops": f"{p}=o|"}]}
+    lost: dict = {}
+    assert analysis.loops_on_the_way(dataset, RunKey("t", "v", "s", 1), {}, own, 0.0, 10.0, lost=lost) == (0.0, 0, 1.0, 1)
+    assert lost == {"lost_pair_s": 1.5, "lost_max": 1, "lost_routers_max": 1, "lost_longest_s": 1.0}
+    lost = {}
+    analysis.loops_on_the_way(dataset, RunKey("t", "v", "s", 1), {}, own, 0.0, 3.5, lost=lost)  # b without p at 3.5 s
+    assert lost == {"lost_pair_s": 0.5, "lost_max": 1, "lost_routers_max": 1, "lost_longest_s": 0.5}
+
+
 def test_loops_and_holes_beyond_the_resolution_leave_out_shorter_ones():
     routers = {r: {"asn": n, "neighbors": []} for n, r in enumerate(("o", "a", "b"), 64600)}
     dataset = type("D", (), {"topology": lambda self, name: {"routers": routers}})()

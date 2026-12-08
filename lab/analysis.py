@@ -68,6 +68,12 @@ loops_beyond_s  seconds in which packets to some prefix looped, counting only
                 intervals: the routers read their next hops one after another,
                 shorter ones may be no more than that
 holes_beyond_s  the same for black holes
+lost_pair_s     router-prefix-seconds without a route, for pairs that hold
+                one at the end, so a path existed: the router's own packets
+                drop there, which holes_s does not count
+lost_max        the most such pairs at once
+lost_routers_max the most routers with such a pair at once
+lost_longest_s  the longest time one pair was without a route
 hops_sampled    on larger tables the prefixes of the sample all routers follow,
                 the same for every run of an experiment; loops and holes count from then
 
@@ -137,8 +143,8 @@ from . import profile
 from .config import write_atomic
 from .results import COUNTERS, Dataset, RunKey
 
-VERSION = 52  # of the metrics: a change recomputes the cached summaries
-METRICS = ["convergence_s", "settle_s", "settle_end_s", "hold_churn", "oscillates", "rest_s", "unreached", "stale_end", "loops_end", "holes_end", "loops_s", "loops_max", "holes_s", "holes_max", "loops_beyond_s", "holes_beyond_s", "flaps", "sessions_down_end", "flaps_unplanned", "down_unplanned", "hops_sampled",
+VERSION = 53  # of the metrics: a change recomputes the cached summaries
+METRICS = ["convergence_s", "settle_s", "settle_end_s", "hold_churn", "oscillates", "rest_s", "unreached", "stale_end", "loops_end", "holes_end", "loops_s", "loops_max", "holes_s", "holes_max", "loops_beyond_s", "holes_beyond_s", "lost_pair_s", "lost_max", "lost_routers_max", "lost_longest_s", "flaps", "sessions_down_end", "flaps_unplanned", "down_unplanned", "hops_sampled",
            "blocked_s", "blocked_max", "known_mean", "sample_hz", "sample_hz_min", "host_cpu_max", "host_others_spread", "host_others_mean", "adj_in_mean", "rib_mean", "rib_max", "suppressed_mean",
            "selected_mean", "path_len_avg", "rss_mean", "heap_mean", "objects_mean", "cpu_s_mean", "updates_prefix_max", "prefixes_update",
            "alloc_mb_mean", "cpu_cores_max", "saturated_s", "prof_s", *(f"prof_{b}_s" for b in profile.NAMES)]
@@ -388,12 +394,13 @@ def hop_of(router: str, value: str, addresses: dict[str, str]):
 
 
 def loops_on_the_way(dataset: Dataset, key: RunKey, run: dict, own: dict, start: float, end: float,
-                     timeline: list | None = None, checks: list | None = None) -> tuple[float, int, float, int] | None:
+                     timeline: list | None = None, checks: list | None = None, lost: dict | None = None) -> tuple[float, int, float, int] | None:
     """How long any prefix looped between start and end, and the most
     prefixes that looped at once, then the same for black holes, packets
     that end at a router without a route, from the next hops every router, the
     origins too, sampled when its routes changed, over the IGP costs the
-    run's igp steps set. A stopped router forwards nothing until it is up
+    run's igp steps set. lost, if given, gets the routes lost on the
+    way (lost_on_the_way). A stopped router forwards nothing until it is up
     again. On large tables the routers follow a sample of the prefixes from
     the time the lab named it: counted from then. None for runs that did not
     sample them, or whose tables grew too large to follow without a sample."""
@@ -431,6 +438,11 @@ def loops_on_the_way(dataset: Dataset, key: RunKey, run: dict, own: dict, start:
     holing: dict[str, bool] = {}
     routers, total, most, last, touched, everything = topology, 0.0, 0, None, set(), False
     holed, holed_most = 0.0, 0
+    # Routes lost on the way: since when each router, prefix pair has had no route, the spans that ended, and the
+    # pairs without a route at the end of the window.
+    lost_since: dict[tuple[str, str], float] = {}
+    lost_spans: list[tuple[float, float, str, str]] = []
+    lost_at_end: set = set()
     for k, (t, what, detail) in enumerate(happenings):
         if what == "hops":
             router, value = detail
@@ -470,6 +482,17 @@ def loops_on_the_way(dataset: Dataset, key: RunKey, run: dict, own: dict, start:
             span = max(0.0, min(t, end) - max(last, start))
             total += span if any(looping.values()) else 0.0
             holed += span if any(holing.values()) else 0.0
+        if lost is not None:
+            for prefix in changed:
+                for r in topology:
+                    pair = (r, prefix)
+                    none = r in current and r not in unknown and r not in off and not holds(current[r].get(prefix))
+                    if none and pair not in lost_since:
+                        lost_since[pair] = t
+                    elif not none and pair in lost_since:
+                        lost_spans.append((lost_since.pop(pair), t, r, prefix))
+            if t <= end:
+                lost_at_end = set(lost_since)
         for prefix in changed:
             hops = {r: r if r in unknown else current.get(r, {}).get(prefix) for r in routers}
             found = forwarding.check(routers, hops)
@@ -486,7 +509,41 @@ def loops_on_the_way(dataset: Dataset, key: RunKey, run: dict, own: dict, start:
     if last is not None and last < end:
         total += end - max(last, start) if any(looping.values()) else 0.0
         holed += end - max(last, start) if any(holing.values()) else 0.0
+    if lost is not None:
+        spans = [*lost_spans, *((since, float("inf"), r, p) for (r, p), since in lost_since.items())]
+        lost.update(lost_on_the_way(spans, lost_at_end, start, end))
     return round(total, 3), most, round(holed, 3), holed_most
+
+
+def holds(hop) -> bool:
+    """Whether a next hop is a route of the router's own: with a table per
+    neighbor, the one its own packets take."""
+    from . import forwarding
+
+    if isinstance(hop, forwarding.Ingress):
+        own = hop.get(None)
+        return bool(own and own[0])
+    return hop is not None
+
+
+def lost_on_the_way(spans: list, at_end: set, start: float, end: float) -> dict:
+    """Routes lost on the way: router, prefix pairs without a route between
+    start and end that hold one at the end, so a path existed. Pairs without
+    a route at the end count in unreached instead. lost_pair_s integrates
+    them in router-prefix-seconds, lost_max is the most at once,
+    lost_routers_max the most routers with one at once, lost_longest_s the
+    longest single one."""
+    kept = [(max(a, start), min(b, end), r) for a, b, r, p in spans if (r, p) not in at_end and min(b, end) > max(a, start)]
+    edges = sorted([(a, 1, r) for a, _, r in kept] + [(b, -1, r) for _, b, r in kept], key=lambda e: (e[0], e[1]))
+    pairs = most = routers_most = 0
+    per: dict[str, int] = {}
+    for _, step, r in edges:
+        pairs += step
+        per[r] = per.get(r, 0) + step
+        most = max(most, pairs)
+        routers_most = max(routers_most, sum(1 for n in per.values() if n > 0))
+    return {"lost_pair_s": round(sum(b - a for a, b, _ in kept), 3), "lost_max": most, "lost_routers_max": routers_most,
+            "lost_longest_s": round(max((b - a for a, b, _ in kept), default=0.0), 3)}
 
 
 def lasting(checks: list, start: float, end: float, least: float) -> tuple[float, float]:
@@ -656,8 +713,10 @@ def run_metrics(dataset: Dataset, key: RunKey, run: dict | None = None) -> dict:
         out["blocked_s"] = round(sum(b - a for a, b in zip(window, window[1:]) if not gone(a) and any(r.get("blocked") for r in by_t[a])), 3)
     # Loops on the way, from the next hops the routers sampled on every change of their table.
     checks: list = []
-    if sampling.paths and (found := loops_on_the_way(dataset, key, run, hops, window[0], window[-1], checks=checks)) is not None:
+    lost: dict = {}
+    if sampling.paths and (found := loops_on_the_way(dataset, key, run, hops, window[0], window[-1], checks=checks, lost=lost)) is not None:
         out["loops_s"], out["loops_max"], out["holes_s"], out["holes_max"] = found
+        out.update(lost)
         out["loops_beyond_s"], out["holes_beyond_s"] = lasting(checks, window[0], window[-1], 2 * sampling.interval)
         out["hops_sampled"] = next((e["prefixes"] for e in run["events"] if e["name"] == "hops_sample"), None)
     if any(values_of(by_t[t], "cpu_s") is not None for t in window):

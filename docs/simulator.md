@@ -96,7 +96,7 @@ uv run lab simulate fuzz --target FuzzSoft --hours 4
 | `-per-neighbor` | OBGP with a table per eBGP neighbor |
 | `-own-out`, `-selective-refresh` | as `GOBGP_OPERA_OWN=out` and `GOBGP_OPERA_REFRESH_WAIT=suspect` of the router |
 | `-both-tables` | OBGP with one table and, named `-pn`, with a table per neighbor, in one pass |
-| `-workers` | processes that search at once, by default half the cores and at most 32, from the lab every CPU it may use but two. With `-instance` the processes that share its orders, from the lab one, as a guest its share of those CPUs |
+| `-workers` | processes that search at once, by default half the cores and at most 32, from the lab every CPU it may use but two and those the cluster keeps busy as the search starts. With `-instance` the processes that share its orders, from the lab one, as a guest its share of those CPUs |
 | `-instance <file> -trace <mode>` | plays one example message by message, with `-json` for the web UI |
 | `-instance <file> -modes <list>` | plays only these modes and BGP, a mixed mode by its name in the instance |
 

@@ -221,6 +221,18 @@ def lab_cpu_s(group: Path | None) -> float | None:
     return usec / 1e6 if usec is not None else None
 
 
+def cluster_threads(seconds: float = 5.0) -> float:
+    """The threads the minikube container keeps busy, its pods and control
+    plane, over seconds from now. 0 where it does not run or cannot be seen."""
+    group = lab_cgroup()
+    first = lab_cpu_s(group)
+    if first is None:
+        return 0.0
+    time.sleep(seconds)
+    last = lab_cpu_s(group)
+    return max(0.0, (last - first) / seconds) if last is not None else 0.0
+
+
 def lab_memory_mb(group: Path | None) -> float | None:
     try:
         return int((group / "memory.current").read_text()) / 2**20 if group else None

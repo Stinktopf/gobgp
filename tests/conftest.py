@@ -33,6 +33,7 @@ def quiet_host(monkeypatch):
     a GPU, whose Docker runs."""
     monkeypatch.setattr(host, "docker_root", lambda: config.ROOT)
     monkeypatch.setattr(host, "docker_running", lambda: True)
+    monkeypatch.setattr(host, "cluster_threads", lambda seconds=5.0: 0.0)  # an idle cluster, without waiting
     # A host up for long, with Docker settled, not shutting down: a fresh CI runner is not.
     monkeypatch.setattr(host, "uptime_s", lambda: 1e9)
     monkeypatch.setattr(host, "docker_up_s", lambda: 1e9)

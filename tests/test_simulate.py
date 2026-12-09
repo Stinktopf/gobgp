@@ -680,8 +680,8 @@ def test_the_exact_interval_of_a_share():
     assert clopper_pearson(10, 10)[1] == 1
 
 
-def test_a_search_takes_every_cpu_the_lab_may_use(monkeypatch, tmp_path):
-    from lab import cluster
+def test_a_search_takes_every_cpu_the_lab_may_use_but_the_clusters(monkeypatch, tmp_path):
+    from lab import cluster, host
 
     asked = []
 
@@ -692,7 +692,11 @@ def test_a_search_takes_every_cpu_the_lab_may_use(monkeypatch, tmp_path):
     monkeypatch.setattr(simulate, "_simulator", simulator)
     monkeypatch.setattr(cluster, "free", lambda: (124, 500_000))
     simulate.search(routers=3, seeds=2)
-    assert asked[-1][asked[-1].index("-workers") + 1] == "122"  # two for the gathering process and the web server
+    # Two for the gathering process and the web server, and the margin of an idle cluster.
+    assert asked[-1][asked[-1].index("-workers") + 1] == str(122 - simulate.CLUSTER_MARGIN)
+    monkeypatch.setattr(host, "cluster_threads", lambda seconds=5.0: 14.2)  # a cluster that just started
+    simulate.search(routers=3, seeds=2)
+    assert asked[-1][asked[-1].index("-workers") + 1] == str(122 - 15 - simulate.CLUSTER_MARGIN)
     monkeypatch.setattr(cluster, "free", lambda: (_ for _ in ()).throw(OSError("no host")))
     simulate.search(routers=3, seeds=2)
     assert "-workers" not in asked[-1]  # the simulator's own default

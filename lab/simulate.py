@@ -1269,16 +1269,23 @@ def per_neighbor(mode: str) -> str:
 
 def search_workers() -> int:
     """The processes a search runs in: every CPU the lab may use, its share
-    of the host beside what the host keeps (cluster.free), but two: for the
-    process that gathers what they find and for the web server. The search
+    of the host beside what the host keeps (cluster.free), but two for the
+    process that gathers what they find and for the web server, and but
+    what the cluster keeps busy as the search starts, with CLUSTER_MARGIN
+    threads for it to grow: minikube shares the lab's CPUs. The search
     runs alone in the lab's queue, at the lowest priority. 0 where that
     cannot be told: the simulator then takes its own default."""
-    from . import cluster
+    import math
+
+    from . import cluster, host
 
     try:
-        return max(1, cluster.free()[0] - 2)
+        return max(1, cluster.free()[0] - 2 - math.ceil(host.cluster_threads()) - CLUSTER_MARGIN)
     except Exception:
         return 0
+
+
+CLUSTER_MARGIN = 2  # threads the cluster may busy beyond what it did as a search started
 
 
 def search(routers: int = 4, seeds: int = 20, family: str = "", transient: bool = True, started=None,

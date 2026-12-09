@@ -546,3 +546,16 @@ def test_one_analysis_of_every_result_at_a_time_and_none_without_its_web_server(
     monkeypatch.setattr(cli.os, "getppid", lambda: next(parents))
     monkeypatch.setattr(Dataset, "all", classmethod(lambda cls: [object()]))
     assert cli.cmd_analyse(SimpleNamespace(all=True, dataset=None)) == 0  # the web server ended before the first
+
+
+def test_the_cluster_load_is_its_cpu_time_over_the_seconds(monkeypatch):
+    from lab import host
+
+    monkeypatch.undo()  # the real cluster_threads, not the quiet host's
+    times = iter([100.0, 170.0])
+    monkeypatch.setattr(host, "lab_cgroup", lambda: None)
+    monkeypatch.setattr(host, "lab_cpu_s", lambda group: next(times))
+    monkeypatch.setattr(host.time, "sleep", lambda s: None)
+    assert host.cluster_threads(5.0) == 14.0
+    monkeypatch.setattr(host, "lab_cpu_s", lambda group: None)
+    assert host.cluster_threads() == 0.0

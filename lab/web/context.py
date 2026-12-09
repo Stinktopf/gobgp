@@ -209,9 +209,9 @@ def looks(dataset: Dataset) -> dict:
             run = dataset.run(k)
         except (OSError, ValueError):
             continue  # being written
-        predictable = problems.prediction(dataset, k) is not None
+        predictable = problems.predictable(dataset, k)
         if run.get("status", "completed") == "completed" and str(k) not in metrics and not allowed_failures(run):
-            out[k] = "completed" if predictable else "open"  # not measured yet
+            out[k] = problems.seen(predictable)  # not measured yet
             continue
         # A failure the scenario allows looks predicted only where the simulator failed that check as well.
         allowed = bool(allowed_failures(run)) and problems.allowed_predicted(dataset, k, run) is True
@@ -223,7 +223,7 @@ def looks(dataset: Dataset) -> dict:
 
 def parts(dataset: Dataset, running: bool = False) -> list[dict]:
     """The sub-jobs of a result: its runs by topology and scenario, each
-    running, pending or as it ended (completed, allowed, unjudged, failed,
+    running, pending or as it ended (completed, open, unanswered, allowed, unjudged, failed,
     unmeasured, error). The running one first, then those to come, the finished
     ones last, so that a long list shows what matters at its top."""
     try:

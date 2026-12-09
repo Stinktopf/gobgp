@@ -5,6 +5,7 @@
 {% set legend = [
   ("completed", "done", "No problem, and the simulator checked this mode and scenario"),
   ("open", "done, no prediction", "No problem seen, but the simulator cannot play this mode or scenario"),
+  ("unanswered", "done, no answer", "No problem seen. The simulator can play this run but gave no answer, after an error or a timeout: predict again"),
   ("allowed", "predicted", "A failed check or broken property the simulator predicted for this mode"),
   ("unjudged", "problem, no prediction", "A failed check or broken property where the simulator cannot play the mode or scenario"),
   ("failed", "not predicted", "A failed check or broken property the simulator did not predict or could not answer"),
@@ -35,7 +36,7 @@
         {# On a touch screen the cell is the target: a tap lists its runs with what they tell (ui.js). #}
         <td class="pointer-coarse:h-11 pointer-coarse:cursor-pointer" data-runs="{{ v.name }}, {{ s }}"><span class="flex gap-1">
           {% for c in grid[topo][v.name][s] %}{% set r = c.state %}
-          {% if r in ("completed", "allowed", "open", "unjudged", "failed", "unmeasured") %}<a href="?tab=replay&topology={{ topo }}&scenario={{ s }}&run={{ loop.index }}&variant={{ v.name }}" data-dense class="flex rounded-full hover:outline-2 hover:outline-offset-2 hover:outline-uoft-400 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-uoft-400" aria-label="Replay run {{ loop.index }}" data-tip="Run {{ loop.index }}, {{ run_state(r) }}{% for f in c.facts %}&#10;{{ f }}{% endfor %}">{{ run_dot(r) }}</a>
+          {% if r in ("completed", "allowed", "open", "unanswered", "unjudged", "failed", "unmeasured") %}<a href="?tab=replay&topology={{ topo }}&scenario={{ s }}&run={{ loop.index }}&variant={{ v.name }}" data-dense class="flex rounded-full hover:outline-2 hover:outline-offset-2 hover:outline-uoft-400 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-uoft-400" aria-label="Replay run {{ loop.index }}" data-tip="Run {{ loop.index }}, {{ run_state(r) }}{% for f in c.facts %}&#10;{{ f }}{% endfor %}">{{ run_dot(r) }}</a>
           {% elif r == "error" %}<span class="flex" data-tip="Run {{ loop.index }}, {{ run_state(r) }}{% for f in c.facts %}&#10;{{ f }}{% endfor %}">{{ run_dot(r) }}</span>
           {% else %}{{ run_dot(r) }}{% endif %}
           {% endfor %}

@@ -1,7 +1,7 @@
 {% from "macros.html" import icon, run_state %}
 {# The sub-jobs of a job: its runs by topology and scenario, a dot per run. #}
 {% macro subjobs(parts, name) -%}
-{% set dock_states = ["completed", "allowed", "open", "unjudged", "failed", "unmeasured", "error", "running", "pending"] %}
+{% set dock_states = ["completed", "allowed", "open", "unanswered", "unjudged", "failed", "unmeasured", "error", "running", "pending"] %}
 <ul class="dock-parts @container" data-keep-scroll="parts-{{ name }}">
   {# Dots on one line where they fit in three fifths of the row, about 10 px each, else the bar. Whole class names, for Tailwind. #}
   {% set widths = [(16, "@lg:flex", "@lg:hidden"), (32, "@3xl:flex", "@3xl:hidden"), (48, "@5xl:flex", "@5xl:hidden")] %}

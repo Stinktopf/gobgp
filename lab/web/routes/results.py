@@ -22,7 +22,7 @@ from ...problems import PROPERTIES, allowed_predicted, fails, twins_of, verdict
 from ...problems import grouped as problem_groups
 from ...problems import look as problems_look
 from ...problems import of as problems_of
-from ...problems import prediction as problems_prediction
+from ...problems import predictable as problems_predictable
 from ...results import Dataset, RunKey, folder_size, storage
 from ..common import (
     METRICS,
@@ -189,8 +189,7 @@ def result_context(dataset: Dataset, tab: str, topology: str = "", scenario: str
                 facts = run_facts(dataset, key, run, metrics.get(str(key), {}))
                 found = broke.get(key, [])
                 facts["facts"] = [f"{PROPERTIES[p['cause']]}: {p.get('brief', p['message'])}" for p in found if p["kind"] in ("property", "unmeasured")] + facts["facts"]
-                predictable = problems_prediction(dataset, key) is not None
-                return {"state": problems_look(run, found, facts["allowed"], predictable), **facts}
+                return {"state": problems_look(run, found, facts["allowed"], problems_predictable(dataset, key)), **facts}
             running = str(key) == status.get("current") and status.get("state") == "running"
             return {"state": "running" if running else "pending"}
         context["grid"] = {t: {v.name: {s: [cell(RunKey(t, v.name, s, i)) for i in range(1, experiment.runs + 1)]

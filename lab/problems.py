@@ -126,12 +126,13 @@ def fails(p: dict) -> bool:
     return p["kind"] in ("check", "property") and (p.get("predicted") is False or p.get("predicted") is None and p.get("unanswered", False))
 
 
-def look(run: dict, found: list[dict], allowed: bool = False, predictable: bool = True) -> str:
+def look(run: dict, found: list[dict], allowed: bool = False, predictable: bool | None = True) -> str:
     """How a finished run stands, for its dot on the result page and in the
     dock alike: an error, a check or property the simulator did not predict
     or gave no answer for (failed), not measured, one where it cannot play
     the mode or scenario (unjudged), only what it predicted (allowed), else
-    completed where the simulator checked it and open where it cannot: no
+    completed where the simulator checked it, open where it cannot and
+    unanswered where it can but gave no answer (see predictable): no
     false comfort. The status of the run is not asked: the runner marks it
     failed on any failed check, predicted or not. allowed: a check the
     scenario allows this mode to fail, which the simulator failed as well."""
@@ -146,7 +147,22 @@ def look(run: dict, found: list[dict], allowed: bool = False, predictable: bool 
         return "unjudged"
     if judged or allowed:
         return "allowed"
-    return "completed" if predictable else "open"
+    return seen(predictable)
+
+
+def seen(predictable: bool | None) -> str:
+    """How a run without problems stands, by predictable."""
+    return "completed" if predictable else "open" if predictable is False else "unanswered"
+
+
+def predictable(dataset: Dataset, key: RunKey) -> bool | None:
+    """Whether the simulator answered for this run (True), cannot play its
+    mode, topology or scenario or was not asked (False), or can play them
+    but gave no answer (None), as after an error or a timeout: then predict
+    again."""
+    if prediction(dataset, key) is not None:
+        return True
+    return False if cannot_play(dataset, key) is not None else None
 
 
 _EXPECTS: dict = {}  # (result, scenario) -> the keys of its checks, as the simulator counts them

@@ -765,6 +765,12 @@ def test_the_dock_shows_unmeasured_runs_without_measuring_them(lab_files, monkey
     monkeypatch.setattr(analysis, "known_metrics", lambda dataset: {})
     monkeypatch.setattr(analysis, "run_summary", lambda dataset: (_ for _ in ()).throw(AssertionError("measured for the dock")))
     assert context.looks(d) == {key: "open"}  # done as far as known, and without a prediction not green
+    # The simulator can play the run but gave no answer, as after an error: told apart, to predict again.
+    monkeypatch.setattr(context, "_LOOKS", {})
+    with monkeypatch.context() as m:
+        m.setattr(problems, "cannot_play", lambda dataset, k: None)
+        assert context.looks(d) == {key: "unanswered"}
+    monkeypatch.setattr(context, "_LOOKS", {})
     # Measured, but without a rest value: neither done nor failed.
     monkeypatch.setattr(analysis, "known_metrics", lambda dataset: {str(key): {"oscillates": 0, "settle_s": None}})
     assert context.looks(d) == {key: "unmeasured"}

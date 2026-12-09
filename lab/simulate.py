@@ -895,8 +895,10 @@ def _simulator(arguments: list[str], stdin: str | None = None, timeout: float = 
         os.killpg(proc.pid, 9) if guest else proc.kill()
         proc.wait()
         raise RuntimeError(f"the simulator took longer than {timeout / 3600:g} h") from None
-    for r in readers:
-        r.join(5)
+    for r in readers:  # to the end of the output, which on a busy host may come late
+        r.join(300)
+    if any(r.is_alive() for r in readers):
+        raise RuntimeError("the output of the simulator was not read in full")
     out, err = "".join(out), "".join(err)
     if proc.returncode:
         raise RuntimeError(f"the simulator failed: {err.strip()[-500:]}" if proc.returncode > 0 else "the simulator was stopped")

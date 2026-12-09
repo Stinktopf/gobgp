@@ -39,6 +39,7 @@
 {% set run_states = {"completed": "Done", "failed": "Not predicted",
                      "error": "Broke off with an error", "running": "Running now", "pending": "Waits its turn",
                      "allowed": "Predicted", "unjudged": "Problem, no prediction", "open": "Done, no prediction",
+                     "unanswered": "Done, the simulator gave no answer",
                      "unmeasured": "Not measured"} %}
 {% macro run_state(state) %}{{ run_states.get(state, state) }}{% endmacro %}
 
@@ -47,6 +48,7 @@
 {% set styles = {
   "completed": "border-transparent bg-emerald-500", "allowed": "border-emerald-500",
   "failed": "border-rose-600", "unjudged": "border-amber-500", "open": "border-transparent bg-slate-400 dark:bg-slate-500",
+  "unanswered": "border-transparent bg-amber-500",
   "unmeasured": "border-slate-400 dark:border-slate-500",
   "error": "border-transparent bg-rose-500", "running": "border-transparent animate-pulse bg-sky-500",
   "pending": "border-transparent bg-slate-200 dark:bg-slate-700",

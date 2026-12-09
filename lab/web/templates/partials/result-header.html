@@ -92,7 +92,10 @@
   {% if m.slow or m.busy %}
   {% set named = (m.busy + m.slow) | map(attribute="variant") | unique | list %}
   {% set oscillating = (m.busy + m.slow) | selectattr("oscillating") | map(attribute="variant") | unique | list %}
-  <li>{{ "Host at its limit" if m.busy else "Slow sampling" }} in {{ (named[:-1] | join(", ") ~ " and " ~ named[-1]) if named | length > 1 else named[0] }}
+  {# Every variant: none named. Up to three: their names. More: how many. #}
+  {% set total = experiment.variants | default([]) | length %}
+  {% set where = "" if total and named | length == total else " in " ~ ((named[:-1] | join(", ") ~ " and " ~ named[-1]) if named | length > 1 else named[0]) if named | length <= 3 else " in %d of %d variants" | format(named | length, total) if total else " in %d variants" | format(named | length) %}
+  <li>{{ "Host at its limit" if m.busy else "Slow sampling" }}{{ where }}
     {%- if oscillating %} ({{ "oscillating" if oscillating | length == named | length else oscillating | join(", ") ~ " oscillating" }}){% endif %}:
     {%- if m.busy %} up to {{ (100 * m.busy[0].cpu) | round | int }} % CPU{% endif %}
     {%- if m.busy and m.slow %},{% endif %}

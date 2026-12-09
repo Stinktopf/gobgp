@@ -498,6 +498,18 @@ def test_a_host_at_its_limit_is_one_line_with_a_link_to_the_details(client, monk
     assert "Host at its limit in bgp and bgp-1hz (oscillating): up to 94 % CPU, 2.6 Hz instead of 10 Hz." in line
     assert "tab=quality" in line
 
+    def notice(variants: list[str], slow: list[str]) -> str:
+        lim = {**limits, "busy": [], "slow": [{**where, "oscillating": False, "variant": v, "hz": 8.6} for v in slow]}
+        html = common.templates.env.get_template("partials/result-header.html").render(
+            integrity=lim, result=type("R", (), {"name": "r-1", "meta": {}, "state": "private", "zenodo": {}, "kept": lambda self: None})(),
+            experiment=type("E", (), {"name": "e", "description": "", "variants": variants})(), status={}, failed={}, source=None, problems=[])
+        return " ".join(html.split("Limits of the measurements")[1].split("</li>")[0].split())
+    # Every variant: none named. More than three: counted.
+    names = [f"v{i}" for i in range(10)]
+    assert "Slow sampling: 8.6 Hz instead of 10 Hz." in notice(names, names)
+    assert "Slow sampling in 4 of 10 variants: 8.6 Hz" in notice(names, names[:4])
+    assert "Slow sampling in v0, v1 and v2: 8.6 Hz" in notice(names, names[:3])
+
 
 def test_every_experiment_saves_unchanged_through_the_builder():
     from starlette.datastructures import FormData

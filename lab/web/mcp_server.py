@@ -19,7 +19,8 @@ Start with status and results, then result for the setup and the verdict, metric
 the metrics mean, summary for medians with their interval, runs for every run,
 primary for the comparison an experiment is about, paired for any other, problems for what went wrong, log for
 the details, profile for where the profiled routers spent their CPU, by part and by function, speed for
-whether a commit is faster than the baseline commit of its mode, by the rule its experiment set. Never pool variants: compare them, and state n and the resolution
+whether a commit is faster than the baseline commit of its mode, by the rule its experiment set, host for the
+threads the host and the lab used minute by minute over the last week. Never pool variants: compare them, and state n and the resolution
 (two sampling intervals) with every claim about times.
 To build an experiment, read topologies, scenarios, vocabulary and an example
 with experiment or scenario, then save_experiment or save_scenario and
@@ -61,6 +62,7 @@ def server(control: bool) -> MCPServer:
                agent.simulation_searches, agent.simulation_search, agent.simulation_case, agent.download):
         s.tool(annotations=READ)(with_reasons(fn))
     s.tool(name="marks", annotations=READ)(with_reasons(agent.marks_of))
+    s.tool(name="host", annotations=READ)(with_reasons(agent.host_load))
     for name, fn in (("experiment", agent.experiment_of), ("scenario", agent.scenario_of), ("topology", agent.topology_of)):
         s.tool(name=name, annotations=READ)(with_reasons(fn))
     if control:

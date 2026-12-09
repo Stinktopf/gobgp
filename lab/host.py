@@ -411,6 +411,12 @@ def now() -> dict:
     return _watching().state
 
 
+def minutes(since: float, until: float) -> list[dict]:
+    """The minutes kept from since to until, in seconds of the epoch, each
+    the mean of its seconds and their lowest and highest, see _minute."""
+    return [r for r in list(_watching().minutes) if since <= r["t"] < until]
+
+
 def series(points: int = 120, window: str = "5m") -> dict:
     """The host over a window of WINDOWS as the highest second of equal
     spans, for charts: the share of the lab and above it of the rest, or

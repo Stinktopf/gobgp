@@ -10,6 +10,7 @@ import functools
 import hashlib
 import inspect
 import re
+import time
 from contextvars import ContextVar
 
 from pydantic import ValidationError
@@ -68,6 +69,35 @@ def status() -> dict:
             "pause_reason": jobs.pause_reason() if jobs.paused() else "",
             "cluster": {k: c.get(k) for k in ("status", "cpus", "memory_mb", "error", "manual_off")},
             "host": {k: h.get(k) for k in ("busy", "lab", "others", "memory_mb", "lab_mb", "total_mb", "threads")}}
+
+
+def host_load(start: str = "", minutes: int = 60) -> dict:
+    """The host minute by minute over the last week, from start (UTC, e.g.
+    2026-12-08T20:30, else the last minutes) for minutes, at most 1,440: the
+    threads in use by all and by the lab, the mean of each minute and its
+    highest second, and the lab's memory in MiB. The lab is the minikube
+    container and every process it started, the simulator among them. With
+    the limits: the host's threads, the budget the lab may use, the threads
+    the host keeps and what is left for the lab, as the settings give them."""
+    from datetime import datetime, timezone
+
+    minutes = max(1, min(int(minutes), 1440))
+    if start:
+        try:
+            begin = datetime.fromisoformat(start).replace(tzinfo=timezone.utc).timestamp()
+        except ValueError:
+            raise ValueError(f"start {start!r} is not a time such as 2026-12-08T20:30") from None
+    else:
+        begin = time.time() - minutes * 60
+    threads = host.now().get("threads") or cluster.host()["cpus"]
+    in_threads = lambda share: None if share is None else round(share * threads, 1)
+    rows = [{"t": datetime.fromtimestamp(r["t"], timezone.utc).strftime("%Y-%m-%dT%H:%M"),
+             "busy": in_threads(r.get("busy")), "busy_max": in_threads(r.get("busy_max")),
+             "lab": in_threads(r.get("lab")), "lab_max": in_threads(r.get("lab_max")),
+             "lab_mb": None if r.get("lab_mb") is None else round(r["lab_mb"]), "lab_mb_max": None if r.get("lab_mb_max") is None else round(r["lab_mb_max"])}
+            for r in host.minutes(begin, begin + minutes * 60)]
+    budget, (keep, _), (left, _) = cluster.capacity()["cpus"], cluster.keep(), cluster.free()
+    return {"threads": threads, "budget": budget, "keep": keep, "for_lab": left, "minutes": rows}
 
 
 def experiments() -> list[dict]:

@@ -457,3 +457,26 @@ def test_an_approved_update_goes_to_the_commit_shown_when_it_was_asked_for(lab_f
     waiting = agent.update_lab(commit="0" * 40)["waiting"]  # an agent cannot choose the commit
     assert approvals.get(waiting)["args"]["commit"] == TARGET and TARGET[:12] in approvals.get(waiting)["details"]
     assert agent.decide(waiting, True)["state"] == "done" and asked == [TARGET]
+
+
+def test_the_host_load_shows_the_minutes_asked_in_threads_with_the_limits(monkeypatch):
+    from datetime import datetime, timezone
+
+    from lab import cluster, host
+    from lab.web import agent
+
+    t0 = datetime(2026, 12, 8, 20, 30, tzinfo=timezone.utc).timestamp()
+    kept = [{"t": t0 + 60 * i, "busy": 0.5, "busy_max": 0.6, "lab": 0.25, "lab_max": 0.5, "lab_mb": 1000.4} for i in range(-1, 3)]
+
+    monkeypatch.setattr(host, "_watching", lambda: type("Watch", (), {"minutes": kept})())
+    monkeypatch.setattr(host, "now", lambda: {"threads": 256})
+    monkeypatch.setattr(cluster, "capacity", lambda: {"cpus": 200, "memory_mb": 1})
+    monkeypatch.setattr(cluster, "keep", lambda: (8, 0))
+    monkeypatch.setattr(cluster, "free", lambda have=None: (192, 0))
+    out = agent.host_load("2026-12-08T20:30", 2)
+    assert {k: out[k] for k in ("threads", "budget", "keep", "for_lab")} == {"threads": 256, "budget": 200, "keep": 8, "for_lab": 192}
+    assert [r["t"] for r in out["minutes"]] == ["2026-12-08T20:30", "2026-12-08T20:31"]
+    assert out["minutes"][0] == {"t": "2026-12-08T20:30", "busy": 128.0, "busy_max": 153.6, "lab": 64.0, "lab_max": 128.0,
+                                      "lab_mb": 1000, "lab_mb_max": None}
+    with pytest.raises(ValueError, match="not a time"):
+        agent.host_load("yesterday")

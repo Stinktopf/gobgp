@@ -82,9 +82,10 @@ the filter compares iBGP paths unfairly with paths from other ASes. The paper's 
 them, loops at rest and sends two routes per AS in some networks with reflectors.
 
 *Proof:* outside, simulated. The proof assumes one route per AS. Native iBGP keeps it in every network
-searched, at rest without loops. On the way every mode loops, BGP too, while the routers of an AS
-learn of a change one after the other. The proof's designated route reflector is not built: native
-iBGP needs no configuration and works for full meshes as well as for reflectors.
+searched, at rest without loops. On the way one table loops, BGP too, while the routers of an AS
+learn of a change one after the other. Tables per neighbor did not loop on the way. The proof's
+designated route reflector is not built: native iBGP needs no configuration and works for full
+meshes as well as for reflectors.
 
 These loops come from forwarding hop by hop inside the AS, where every router decides again. Over
 tunnels to the exit, as with MPLS, the first router sends a packet to the border router of its path.

@@ -175,7 +175,9 @@ the worst path it can use, a backup through the router. *Code:* `operaWaits`, `o
 *Why:* after a link failure a router with a valid path set aside waited for a route refresh, and a
 neighbor whose table held only its own paths got nothing from the router. *Why not by default:* the
 backups the second option lets through are stale once the origin withdraws, and forwarding then loops
-on the way more often.
+on the way more often. With the second option, the tables of two neighbors differ in their own paths, so
+they are no longer shared: memory grows with the number of neighbors, at a route server or an exchange
+point with hundreds of peers by a factor of about half their number.
 
 *Proof:* the second option is an export filter, which the proofs allow, the first outside, simulated.
 With the second under soft pruning, a neighbor keeps the backup through the router after a link failure.

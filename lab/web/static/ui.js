@@ -687,13 +687,15 @@ document.addEventListener("htmx:beforeSwap", (e) => {
 });
 // Live parts refresh every few seconds. What comes back as the part shows
 // it is not replaced, so that hover, selection and open tips stay. Per part:
-// a link back to an address it showed before still swaps. Registered before
-// every other swap handler, which then see shouldSwap.
+// a link back to an address it showed before still swaps. Only a part that
+// polls: a part loaded once is new and shows its spinner, not that answer.
+// Registered before every other swap handler, which then see shouldSwap.
 (() => {
   const last = new Map();  // a part, by its id or else the path -> the path and answer it shows
   document.addEventListener("htmx:beforeSwap", (e) => {
     const { requestConfig, serverResponse, xhr, target } = e.detail;
     if (requestConfig?.verb !== "get" || xhr?.status !== 200) return;
+    if (!/\bevery\b/.test(requestConfig.elt?.getAttribute?.("hx-trigger") || "")) return;
     const key = target?.id || requestConfig.path, was = last.get(key);
     if (was && was.path === requestConfig.path && was.answer === serverResponse) e.detail.shouldSwap = false;
     else last.set(key, { path: requestConfig.path, answer: serverResponse });

@@ -1138,6 +1138,7 @@ def test_a_benchmark_has_a_page_of_its_own_with_its_pair_and_its_profiles_loaded
     d = type("D", (), {"name": "b-1", "experiment": e, "status": {"state": "finished"}, "meta": {}, "path": "b-1"})()
     monkeypatch.setattr(area.Dataset, "find", staticmethod(lambda name: d if name == "b-1" else None))
     monkeypatch.setattr(area, "measuring", lambda d: False)
+    monkeypatch.setattr(analysis, "profiles_unread", lambda d: False)
     rule = {"baseline": "6792c5c2", "metric": "cpu_s_mean", "margin_pct": 5.0, "guards": ["settle_s"], "guard_pct": 10.0}
     monkeypatch.setattr(analysis, "speed", lambda d: {"rule": rule, "level": 0.9875, "cells": []})
     monkeypatch.setattr(analysis, "summary", lambda d: [{"topology": "noble-eu", "scenario": "fill-60", "variant": v,
@@ -1153,6 +1154,26 @@ def test_a_benchmark_has_a_page_of_its_own_with_its_pair_and_its_profiles_loaded
     monkeypatch.setitem(analysis.PROGRESS, "b-1", [3, 10])
     waiting = client.get("/benchmark/b-1").text  # the bar of a result's waiting page, polled the same way
     assert "3 of 10 runs measured" in waiting and 'hx-get="/results/b-1/analysing"' in waiting
+    # Its profiles not read yet: read in the background, the page waits for them instead of its details.
+    monkeypatch.setattr(area, "measuring", lambda d: False)
+    monkeypatch.setattr(analysis, "profiles_unread", lambda d: True)
+    monkeypatch.setattr(analysis, "analyse_in_background", lambda d: True)
+    monkeypatch.setitem(analysis.PROGRESS, "b-1", [0, 0])
+    waiting = client.get("/benchmark/b-1").text
+    assert "Reading the profiles" in waiting and "/details?" not in waiting
+
+
+def test_profiles_count_as_unread_until_their_cell_is_kept(tmp_path, monkeypatch):
+    from lab.results import RunKey
+    keys = [RunKey("t", "bgp", "s", i) for i in (1, 2)]
+    runs = {1: {"status": "ok", "profiles": [{"complete": True}]}, 2: {"status": "ok", "profiles": [{"complete": False}]}}
+    d = type("D", (), {"path": tmp_path, "keys": lambda self: keys, "is_done": lambda self, k: True, "run": lambda self, k: runs[k.index]})()
+    monkeypatch.setattr(analysis, "PROFILE_CELLS", {})
+    assert analysis.profiles_unread(d)
+    analysis.keep(d, ["cell", "t", "s", "bgp", 0], [[1], analysis.VERSION], {"runs": 1})
+    assert not analysis.profiles_unread(d)
+    analysis.keep(d, ["cell", "t", "s", "bgp", 0], [[1], "old"], {"runs": 1})  # kept by metrics of another version
+    assert analysis.profiles_unread(d)
 
 
 def test_a_forest_plot_puts_every_mode_on_one_axis_with_its_margin():

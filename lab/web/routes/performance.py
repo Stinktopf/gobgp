@@ -359,7 +359,8 @@ def page(request: Request, name: str, mode: str = "", reference: str = "", compa
     b = d.experiment.benchmark
     shown = {"dataset": d, "kind": kind, "title": f"{', '.join(b.candidates)} against {b.baseline}" if b else d.experiment.name}
     ctx = {"nav": "benchmark", "shown": shown, "focus": focus, "starred": marks.starred("result")}
-    if measuring(d):
+    # Its metrics, else its profiles read in the background: read in a request, they took minutes.
+    if measuring(d) or (analysis.profiles_unread(d) and analysis.analyse_in_background(d)):
         return render(request, "benchmark.html", **ctx, analysing=analysis.PROGRESS.get(str(d.path)))
     c = chosen(d, topology, scenario, mode, reference, compare)
     ctx |= c | {"plot": forest(c["cells"]), "answer": answer(c["cells"], b),

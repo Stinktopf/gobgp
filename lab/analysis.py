@@ -1608,14 +1608,40 @@ def profiled_fully(run: dict) -> bool:
     return bool(run.get("profiles")) and all(p.get("complete") for p in run["profiles"])
 
 
+def _profiled_runs(dataset: Dataset, topology: str, scenario: str, variant: str, run: int = 0) -> tuple[list, list]:
+    """The finished runs of a cell, or one of them, and those whose profiles all reached rest uncut."""
+    keys = [k for k in dataset.keys() if (k.topology, k.scenario, k.variant) == (topology, scenario, variant) and dataset.is_done(k)
+            and (not run or k.index == int(run)) and dataset.run(k)["status"] != "error"]
+    return keys, [k for k in keys if profiled_fully(dataset.run(k))]
+
+
+def profiles_unread(dataset: Dataset) -> bool:
+    """Whether a cell with profiles has none kept yet, in memory or beside the
+    result: reading them takes a request minutes on a large result, so the
+    background reads them, see analyse_in_background."""
+    cells = {(k.topology, k.scenario, k.variant) for k in dataset.keys() if dataset.is_done(k) and dataset.run(k).get("profiles")}
+    cache = None
+    for topology, scenario, variant in sorted(cells):
+        used = [k.index for k in _profiled_runs(dataset, topology, scenario, variant)[1]]
+        if (str(dataset.path), topology, scenario, variant, tuple(used), VERSION) in PROFILE_CELLS:
+            continue
+        if cache is None:
+            try:
+                cache = json.loads((dataset.path / PROFILE_CACHE).read_text())
+            except (OSError, ValueError):
+                cache = {}
+        entry = cache.get(json.dumps(["cell", topology, scenario, variant, 0]))
+        if not entry or entry.get("stamp") != [used, VERSION]:
+            return True
+    return False
+
+
 def profile_cell(dataset: Dataset, topology: str, scenario: str, variant: str, run: int = 0) -> dict:
     """Where the profiled routers of a cell spent their CPU, per run on average:
     in all and per part, by function at the leaf (flat) and on the stack
     (cum), and the MiB allocated by function. Only runs whose profiles all
     reached rest uncut count, as for the metrics; the others are told."""
-    keys = [k for k in dataset.keys() if (k.topology, k.scenario, k.variant) == (topology, scenario, variant) and dataset.is_done(k)
-            and (not run or k.index == int(run)) and dataset.run(k)["status"] != "error"]
-    used = [k for k in keys if profiled_fully(dataset.run(k))]
+    keys, used = _profiled_runs(dataset, topology, scenario, variant, run)
     stamp = (str(dataset.path), topology, scenario, variant, tuple(k.index for k in used), VERSION)
     if stamp in PROFILE_CELLS:
         return PROFILE_CELLS[stamp]

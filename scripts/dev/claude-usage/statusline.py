@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Status line: context, 5 h and 7 d use. Also keeps them in last.json for the prompt hook."""
+"""Status line: context, 5 h and 7 d use, and the logged-in account. Also keeps them in last.json for the prompt hook."""
 import json, os, sys, time
 
 d = json.load(sys.stdin)
@@ -18,6 +18,14 @@ os.replace(path + ".tmp", path)
 GREEN, YELLOW, RED, DIM, END = "\033[32m", "\033[33m", "\033[31m", "", "\033[0m"  # labels in the terminal's own color
 
 
+def account():
+    """The email of the logged-in account, as Claude Code keeps it. None when it keeps none."""
+    try:
+        return (json.load(open(os.path.expanduser("~/.claude.json"))).get("oauthAccount") or {}).get("emailAddress")
+    except (OSError, ValueError, AttributeError):
+        return None
+
+
 def show(name, pct, at, warn):
     """A share in green, yellow within 15 points of its warning, red from it on, with its reset time."""
     if pct is None:
@@ -30,5 +38,8 @@ def show(name, pct, at, warn):
     return f"{DIM}{name}{END} {color}{pct:.0f} %{END}{when}"
 
 
-print("   ".join([show("context", ctx, None, 60), show("5 h", out["five_hour"]["pct"], out["five_hour"]["resets"], 80),
-                  show("7 d", out["seven_day"]["pct"], out["seven_day"]["resets"], 80)]))
+parts = [show("context", ctx, None, 60), show("5 h", out["five_hour"]["pct"], out["five_hour"]["resets"], 80),
+         show("7 d", out["seven_day"]["pct"], out["seven_day"]["resets"], 80)]
+if email := account():
+    parts.append(email)
+print("   ".join(parts))

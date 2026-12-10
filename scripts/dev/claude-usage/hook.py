@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """UserPromptSubmit: one line of usage for Claude. Each threshold is told once per session or window."""
-import os, sys, time
+import os
+import sys
+import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from common import load, warnings

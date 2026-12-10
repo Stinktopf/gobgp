@@ -55,12 +55,12 @@ def crash(log: str) -> str:
     """The panic a Go program's log ends with and the first function of this
     repository on the stack of the goroutine that panicked, else nothing."""
     lines = log.splitlines()
-    start = next((i for i, l in enumerate(lines) if l.startswith(("panic:", "fatal error:"))), None)
+    start = next((i for i, line in enumerate(lines) if line.startswith(("panic:", "fatal error:"))), None)
     if start is None:
         return ""
-    frame = next((l.strip().rsplit("(", 1)[0] for l in lines[start + 1:] if "github.com/osrg/gobgp" in l and not l.startswith("\t")), "")
-    at = next((l.strip() for j, l in enumerate(lines[start + 1:], start + 1)
-               if l.startswith("\t") and "github.com/osrg/gobgp" in lines[j - 1]), "")
+    frame = next((line.strip().rsplit("(", 1)[0] for line in lines[start + 1:] if "github.com/osrg/gobgp" in line and not line.startswith("\t")), "")
+    at = next((line.strip() for j, line in enumerate(lines[start + 1:], start + 1)
+               if line.startswith("\t") and "github.com/osrg/gobgp" in lines[j - 1]), "")
     return f": {lines[start][:200]}" + (f" in {frame.rsplit('/', 1)[-1]}" if frame else "") + (f" ({at.rsplit('/', 1)[-1].split(' ')[0]})" if at else "")
 
 class Incompatible(RuntimeError):
@@ -689,7 +689,7 @@ class Cluster:
                 routers.pods = {r: p["pod"] for r, p in pods.items()}
                 ips = {r: p["ip"] for r, p in pods.items()}
 
-                def tell(r: str) -> str | None:
+                def tell(r: str, ips: dict = ips) -> str | None:
                     neighbors = {n["name"]: ips[n["name"]] for n in topology[r].get("neighbors") or []}
                     try:
                         routers.post(r, "/neighbors/addresses", {"addresses": neighbors}, timeout=10)

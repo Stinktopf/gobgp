@@ -2,9 +2,9 @@
 back keeps the network, and the simulator judges both alike."""
 
 import shutil
+from pathlib import Path
 
 import pytest
-from pathlib import Path
 
 from lab import scenario as scenarios
 from lab import simulate, topology
@@ -763,7 +763,7 @@ def test_an_mrai_plays_as_coalescing_of_the_updates_that_wait(monkeypatch):
     monkeypatch.setattr(Experiment, "scenario_of", lambda self, case: scenarios.parse({"name": case, "steps": [{"announce": {"rate": 1, "for": 1}}]}))
     for mrai in (0, 2):
         played = []
-        monkeypatch.setattr(simulate, "run", lambda inst, seeds, **k: played.append(inst) or {"bgp": {"runs": seeds, "converged": seeds}})
+        monkeypatch.setattr(simulate, "run", lambda inst, seeds, played=played, **k: played.append(inst) or {"bgp": {"runs": seeds, "converged": seeds}})
         e = Experiment.model_validate({"name": "x", "topologies": ["t"], "scenarios": ["s"], "runs": 1, "bgp": {"mrai": mrai},
                                        "variants": [{"name": "bgp", "mode": "bgp"}]})
         simulate.predictions(e, seeds=2)

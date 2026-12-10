@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 """Status line: context, 5 h and 7 d use, and the logged-in account. Also keeps them in last.json for the prompt hook."""
-import json, os, sys, time
+import json
+import os
+import sys
+import time
 
 d = json.load(sys.stdin)
 ctx = (d.get("context_window") or {}).get("used_percentage")

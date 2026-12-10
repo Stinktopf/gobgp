@@ -7,7 +7,8 @@ from fastapi import APIRouter, Body, Depends, HTTPException, Request
 from fastapi.responses import FileResponse, StreamingResponse
 from starlette.background import BackgroundTask
 
-from ... import remote, results as datasets, simulation
+from ... import remote, simulation
+from ... import results as datasets
 from .. import agent, tokens
 
 router = APIRouter(prefix="/api/v1")

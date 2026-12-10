@@ -1,5 +1,7 @@
 """Usage as the status line saw it last. Stale or missing values are unknown, never 0."""
-import json, os, time
+import json
+import os
+import time
 
 BASE = os.path.expanduser("~/.claude/usage")
 STALE_S = 600

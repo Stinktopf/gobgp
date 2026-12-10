@@ -56,7 +56,7 @@ def checks(dataset: Dataset) -> list[dict]:
             ("suppressed paths", m["suppressed_mean"], 0, lambda v, x: v in (None, 0)),
             ("updates at rest per second", m["hold_churn"], 0, lambda v, x: v is not None and v < 0.05),
             ("oscillates", m["oscillates"], 0, lambda v, x: v == x),
-            ("withdrawn from all, s", m["convergence_s"], f"{low:g} to {high:g}, derived from the link delays", lambda v, x: v is not None and low <= v <= high),
+            ("withdrawn from all, s", m["convergence_s"], f"{low:g} to {high:g}, derived from the link delays", lambda v, x, low=low, high=high: v is not None and low <= v <= high),
             ("slowest router samples, Hz", m["sample_hz_min"], 0.9 * set_hz, lambda v, x: v is not None and v >= x),
         ]
         for what, value, want, holds in expected:

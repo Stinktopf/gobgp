@@ -628,7 +628,7 @@ def broken(dataset: Dataset, known: dict | None = None) -> list[dict]:
                 elif hidden := [r for r in differ if r in noise]:
                     # Routes that vary between runs of the baseline itself, as OBGP's may: what they add up to still compares.
                     shift = shape_shift(dataset, key, twin, aa) if shape_totals(run) else None
-                    seeds = lambda d: f"{d['seeds']} seeds paired with {twin} and {aa}"  # noqa: E731
+                    seeds = lambda d, twin=twin, aa=aa: f"{d['seeds']} seeds paired with {twin} and {aa}"  # noqa: E731
                     if shift and shift["few"]:
                         found.append(("output-unchecked", f"{len(hidden)} {what} other routes than in {twin} as they do between two runs of its commit "
                                                           f"in {aa}, too few seeds yet to compare their totals: {seeds(shift)}", None))
@@ -699,12 +699,12 @@ def broken(dataset: Dataset, known: dict | None = None) -> list[dict]:
         # Only loops and holes that lasted beyond the resolution: the routers read their next hops one after another,
         # a shorter one may be no more than that. Metrics from before they were counted so: all of them.
         loops, holes = ("loops_beyond_s", "holes_beyond_s") if "holes_beyond_s" in m else ("loops_s", "holes_s")
-        lost = lambda x: None if x.get(loops) is None or x.get(holes) is None else x[loops] + x[holes]
-        most = lambda f: max((v for r in refs if (v := f(r)) is not None), default=None)
+        lost = lambda x, loops=loops, holes=holes: None if x.get(loops) is None or x.get(holes) is None else x[loops] + x[holes]
+        most = lambda f, refs=refs: max((v for r in refs if (v := f(r)) is not None), default=None)
         # Without rest, as the simulator foretold, there is no way to rest: its loops and holes last as long as the run.
         endless = analysis.rested(run, m) is False and no_rest_predicted(dataset, key)
         for metric, cause_ in () if endless else ((loops, "loops-way"), (holes, "holes-way")):
-            mine, base, base_lost = m.get(metric), most(lambda r: r.get(metric)), most(lost)
+            mine, base, base_lost = m.get(metric), most(lambda r, metric=metric: r.get(metric)), most(lost)
             # A packet lost on the way either loops or ends without a route: each counts only where both together exceed BGP's too.
             if mine is not None and base is not None and mine > base + resolution and not (
                     lost(m) is not None and base_lost is not None and lost(m) <= base_lost + resolution):

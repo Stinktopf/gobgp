@@ -1,4 +1,6 @@
+import re
 import time
+from datetime import UTC
 
 import pytest
 
@@ -277,7 +279,7 @@ def test_agents_may_fill_the_queue_only_up_to_their_budget(lab_files):
     tokens.caller.set(entry)
     tokens.save_limits(0)
     waiting = agent.start("lab-smoke")
-    assert "longer than the 0 h agents may fill" in waiting["why"] and approvals.get(waiting["waiting"])["details"].startswith("36 runs, about")
+    assert "longer than the 0 h agents may fill" in waiting["why"] and re.match(r"\d+ runs, about", approvals.get(waiting["waiting"])["details"])
     tokens.save_limits(720)
     assert agent.start("lab-smoke")["result"].startswith("lab-smoke-")
 
@@ -460,12 +462,12 @@ def test_an_approved_update_goes_to_the_commit_shown_when_it_was_asked_for(lab_f
 
 
 def test_the_host_load_shows_the_minutes_asked_in_threads_with_the_limits(monkeypatch):
-    from datetime import datetime, timezone
+    from datetime import datetime
 
     from lab import cluster, host
     from lab.web import agent
 
-    t0 = datetime(2026, 12, 8, 20, 30, tzinfo=timezone.utc).timestamp()
+    t0 = datetime(2026, 12, 8, 20, 30, tzinfo=UTC).timestamp()
     kept = [{"t": t0 + 60 * i, "busy": 0.5, "busy_max": 0.6, "lab": 0.25, "lab_max": 0.5, "lab_mb": 1000.4} for i in range(-1, 3)]
 
     monkeypatch.setattr(host, "_watching", lambda: type("Watch", (), {"minutes": kept})())

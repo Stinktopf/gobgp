@@ -152,6 +152,7 @@ def test_the_lab_reads_the_samples_of_an_archived_run(tmp_path):
 
 def test_zenodo_tokens_are_kept_private_never_shown_and_one_of_them_is_used(tmp_path, monkeypatch):
     import stat
+
     from lab import config, zenodo
     monkeypatch.setattr(config, "SETTINGS", tmp_path)
     zenodo.save({"sandbox": "s3cret"})

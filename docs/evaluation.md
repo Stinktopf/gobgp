@@ -224,7 +224,8 @@ the simulator never rests is not a problem. Checks, lost routes and loops stay j
   `internet-dfz`, so the interval of a median
   reaches 97.9, 99.2 or 96.9 %.
 - **Exploratory tests:** all but the primary comparison are uncorrected.
-- **CAIDA:** its relations are inferred, and some are wrong.
+- **CAIDA:** a core of N ASes is the N with the largest customer cones, as CAIDA's AS Rank orders them.
+  Their relations are inferred, and some are wrong.
 - **Simulator:** one prefix, [no timers](simulator.md#lab-steps-in-the-simulator), small networks enumerated rather than the Internet sampled.
 - **Feed:** the feeders send what the neighbors sent in the recorded run, not what they would send in
   answer to the router's own updates, so a feed measures a router on a fixed input, not a network.

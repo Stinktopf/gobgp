@@ -8,7 +8,7 @@ scripts/dev/claude-usage/install.sh
 
 | Part | Does |
 |---|---|
-| `statusline.py` | shows context, 5 h and 7 d use with their reset times and the logged-in account, and keeps them for the hooks |
+| `statusline.py` | shows context, 5 h and 7 d use with their reset times and the logged-in account, masked as jo…@example.org, and keeps them for the hooks |
 | `hook.py` | gives Claude one line of usage with every prompt, and each warning once |
 | `warn.py` | gives a warning crossed during a long answer at once, after the tool call that saw it |
 | `guard.py` | denies every tool call from 95 % of the 5 h or 7 d window |

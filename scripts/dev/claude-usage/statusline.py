@@ -19,11 +19,16 @@ GREEN, YELLOW, RED, DIM, END = "\033[32m", "\033[33m", "\033[31m", "", "\033[0m"
 
 
 def account():
-    """The email of the logged-in account, as Claude Code keeps it. None when it keeps none."""
+    """The logged-in account as Claude Code keeps it, masked for screenshots: the first two letters and the
+    domain, such as jo…@example.org. None when it keeps none."""
     try:
-        return (json.load(open(os.path.expanduser("~/.claude.json"))).get("oauthAccount") or {}).get("emailAddress")
+        email = (json.load(open(os.path.expanduser("~/.claude.json"))).get("oauthAccount") or {}).get("emailAddress")
     except (OSError, ValueError, AttributeError):
         return None
+    if not email:
+        return None
+    name, _, domain = email.partition("@")
+    return f"{name[:2]}…@{domain}" if domain else f"{name[:2]}…"
 
 
 def show(name, pct, at, warn):
@@ -40,6 +45,6 @@ def show(name, pct, at, warn):
 
 parts = [show("context", ctx, None, 60), show("5 h", out["five_hour"]["pct"], out["five_hour"]["resets"], 80),
          show("7 d", out["seven_day"]["pct"], out["seven_day"]["resets"], 80)]
-if email := account():
-    parts.append(email)
+if who := account():
+    parts.append(who)
 print("   ".join(parts))

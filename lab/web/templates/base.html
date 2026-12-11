@@ -46,7 +46,9 @@
       }
       let seen = true;
       try { seen = (!replay && sessionStorage.getItem("intro") === "seen") || localStorage.getItem("intro") === "off"; } catch {}
-      if (!seen && location.pathname !== "/login" && !matchMedia("(prefers-reduced-motion: reduce)").matches) document.documentElement.classList.add("intro");
+      if (seen || location.pathname === "/login" || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+      document.documentElement.classList.add("intro");
+      try { sessionStorage.setItem("intro", "seen"); } catch { /* private window: it may show again */ }
     })();
   </script>
   <link rel="stylesheet" href="{{ static('app.css') }}">

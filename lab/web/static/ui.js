@@ -771,7 +771,6 @@ addEventListener("load", syncDock);
 document.addEventListener("DOMContentLoaded", () => {
   const intro = document.getElementById("intro");
   if (!document.documentElement.classList.contains("intro")) { intro?.remove(); return; }
-  try { sessionStorage.setItem("intro", "seen"); } catch { /* private window: it may show again */ }
   const end = () => { document.documentElement.classList.remove("intro"); intro?.remove(); };
   intro.addEventListener("animationend", (e) => { if (e.target === intro) end(); });
   intro.addEventListener("click", end);

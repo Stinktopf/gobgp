@@ -691,8 +691,9 @@ def broken(dataset: Dataset, known: dict | None = None) -> list[dict]:
             if stale := {r: n for r, n in (final.get("stale") or {}).items() if n}:
                 lists["stale-alone"] = ([f"{r} keeps {n} withdrawn prefixes" for r, n in sorted(stale.items())], "{}")
                 found.append(("stale-alone", ", ".join(f"{r} keeps {n} withdrawn prefixes" for r, n in sorted(stale.items())), False))
-        # On the way to rest, beyond the resolution: two sampling intervals, of BGP's runs as well.
-        resolution = 2 * max(dataset.experiment.sampling_of(v).interval for v in {key.variant, bgp} if v)
+        # On the way to rest, beyond the resolution: two sampling intervals, of BGP's runs as well, or two of the
+        # longest gap between samples of a router in this run where that is longer.
+        resolution = 2 * max([dataset.experiment.sampling_of(v).interval for v in {key.variant, bgp} if v] + [m.get("sample_gap_s") or 0])
         # BGP loops and holes on the way too, by seed more than the resolution: the most of BGP's runs of this cell is
         # the reference, not one seed, so that timing noise is not judged. Without a BGP run there is nothing to judge.
         refs = bgp_way(key.topology, key.scenario, bgp) if bgp and key.variant != bgp else []

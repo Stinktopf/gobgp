@@ -65,8 +65,9 @@ holes_s         seconds in which packets to some prefix ended at a router withou
 holes_max       the most prefixes ending so at once
 loops_beyond_s  seconds in which packets to some prefix looped, counting only
                 loops that lasted longer than the resolution, two sampling
-                intervals: the routers read their next hops one after another,
-                shorter ones may be no more than that
+                intervals, or two of the longest gap between samples of a
+                router where that is longer: the routers read their next hops
+                one after another, shorter ones may be no more than that
 holes_beyond_s  the same for black holes
 lost_pair_s     router-prefix-seconds without a route, for pairs that held one
                 since their router last started and hold one at the end, so a
@@ -144,7 +145,7 @@ from . import profile
 from .config import write_atomic
 from .results import COUNTERS, Dataset, RunKey
 
-VERSION = 54  # of the metrics: a change recomputes the cached summaries
+VERSION = 55  # of the metrics: a change recomputes the cached summaries
 METRICS = ["convergence_s", "settle_s", "settle_end_s", "hold_churn", "oscillates", "rest_s", "unreached", "stale_end", "loops_end", "holes_end", "loops_s", "loops_max", "holes_s", "holes_max", "loops_beyond_s", "holes_beyond_s", "lost_pair_s", "lost_max", "lost_routers_max", "lost_longest_s", "flaps", "sessions_down_end", "flaps_unplanned", "down_unplanned", "hops_sampled",
            "blocked_s", "blocked_max", "known_mean", "sample_hz", "sample_hz_min", "host_cpu_max", "host_others_spread", "host_others_mean", "adj_in_mean", "rib_mean", "rib_max", "suppressed_mean",
            "selected_mean", "path_len_avg", "rss_mean", "heap_mean", "objects_mean", "cpu_s_mean", "updates_prefix_max", "prefixes_update",
@@ -725,7 +726,9 @@ def run_metrics(dataset: Dataset, key: RunKey, run: dict | None = None) -> dict:
     if sampling.paths and (found := loops_on_the_way(dataset, key, run, hops, window[0], window[-1], checks=checks, lost=lost)) is not None:
         out["loops_s"], out["loops_max"], out["holes_s"], out["holes_max"] = found
         out.update(lost)
-        out["loops_beyond_s"], out["holes_beyond_s"] = lasting(checks, window[0], window[-1], 2 * sampling.interval)
+        # A router that read late or skipped samples shows its routes late, beside neighbors that already learned from it.
+        resolution = 2 * max(sampling.interval, out.get("sample_gap_s") or 0)
+        out["loops_beyond_s"], out["holes_beyond_s"] = lasting(checks, window[0], window[-1], resolution)
         out["hops_sampled"] = next((e["prefixes"] for e in run["events"] if e["name"] == "hops_sample"), None)
     if any(values_of(by_t[t], "cpu_s") is not None for t in window):
         cpu = used(by_t, window, "cpu_s")

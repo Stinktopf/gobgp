@@ -101,7 +101,8 @@ A *path* is one AS path to a prefix from one neighbor. A *route* is the path a r
 
 Loops and black holes on the way follow the next hops each router samples on every change, each from
 when it was read, not from the time of its sample. The routers read one after another, so a loop or black
-hole shorter than two sampling intervals may be no more than that. The problems count only longer ones. Above 256 prefixes every router follows the same
+hole shorter than two sampling intervals may be no more than that. The problems count only longer ones.
+Where a router of the run went longer between two samples, the bound is two of that longest gap. Above 256 prefixes every router follows the same
 sample of 256. With a table per neighbor, `bgp-pn` and `-pn` alike, packets follow
 [their ingress](../DESIGN.md#a-table-per-neighbor), in a mixed mode routers with one table forward on their best
 route. The controller reads the route sent to each eBGP neighbor from the Adj-RIB-Out. A

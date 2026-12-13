@@ -181,3 +181,54 @@ def test_zenodo_tokens_are_kept_private_never_shown_and_one_of_them_is_used(tmp_
     assert sent[1][1] == "https://b/7/r.tar" and sent[2][2]["metadata"]["upload_type"] == "dataset"
     with pytest.raises(ValueError, match="No Zenodo token for real"):
         zenodo.draft(tar, "R", "", [], "real")
+
+
+def test_an_archive_runs_in_the_background_once_per_result_counts_its_runs_and_goes_on_after_a_stop(lab_files, monkeypatch):
+    import threading
+    monkeypatch.setattr(analysis, "summary", lambda d: [])
+    monkeypatch.setattr("lab.problems.verdict", lambda d: {"passed": True})
+    d = finished(lab_files)
+    run = d.path / "t/v/s/1"
+    (run / "samples.csv.xz").write_bytes(lzma.compress(CSV))  # an archive that stopped after this run
+    (run / "samples.csv.gz").unlink()
+    gate, compacting = threading.Event(), threading.Event()
+    real = archive.compact
+    monkeypatch.setattr(archive, "compact", lambda folder: (compacting.set(), gate.wait(5), real(folder))[2])
+    archive.start(d)
+    assert compacting.wait(5)
+    assert archive.ARCHIVING["r"] == {"done": 0, "total": 1, "error": None}
+    with pytest.raises(ValueError, match="being archived"):
+        archive.start(d)
+    assert d.busy() == "It is being archived."
+    gate.set()
+    for t in threading.enumerate():
+        if t.name == "archive r":
+            t.join(5)
+    assert "r" not in archive.ARCHIVING and d.state == "archived" and archive.check(d.path) == []
+
+
+def test_a_failed_archive_tells_why_and_can_start_again(lab_files, monkeypatch):
+    import threading
+    monkeypatch.setattr(analysis, "summary", lambda d: (_ for _ in ()).throw(OSError("disk full")))
+    monkeypatch.setattr("lab.problems.verdict", lambda d: {"passed": True})
+    d = finished(lab_files)
+    archive.start(d)
+    for t in threading.enumerate():
+        if t.name == "archive r":
+            t.join(5)
+    assert archive.ARCHIVING["r"]["error"] == "disk full" and d.state == "private" and d.busy() is None
+    monkeypatch.setattr(analysis, "summary", lambda d: [])
+    archive.start(d)
+    for t in threading.enumerate():
+        if t.name == "archive r":
+            t.join(5)
+    assert "r" not in archive.ARCHIVING and d.state == "archived"
+
+
+def test_the_result_page_shows_how_far_an_archive_is_and_why_it_failed(client, monkeypatch):
+    monkeypatch.setitem(archive.ARCHIVING, "ifip-networking-2026", {"done": 120, "total": 400, "error": None})
+    page = client.get("/results/ifip-networking-2026").text
+    assert "Archiving, 120 of 400 runs" in page and 'hx-get="/results/ifip-networking-2026/partials/header"' in page
+    monkeypatch.setitem(archive.ARCHIVING, "ifip-networking-2026", {"done": 3, "total": 400, "error": "disk full"})
+    page = client.get("/results/ifip-networking-2026").text
+    assert "Archiving, " not in page and 'hx-get="/results/ifip-networking-2026/partials/header"' not in page

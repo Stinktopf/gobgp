@@ -94,7 +94,8 @@ A result is in one of three states. **Private** results are only in this lab, wh
 **Archived** results are frozen for Zenodo. **Legacy** is the paper's result `ifip-networking-2026`, in git
 under `results/public`, and no other result gets that state.
 
-- **Archive:** freezes a finished private result. Its samples are packed as xz and the caches go.
+- **Archive:** freezes a finished private result in the background, its page counts the runs. Its samples are
+  packed as xz and the caches go. An archive that stopped goes on where it left off.
   `manifest.json` lists its experiment, commits, metric version, summary, verdict and the SHA-256 of every
   file. An archived result neither runs on nor can be deleted. Until it is on Zenodo it can be made private again.
 - **Zenodo:** an upload makes a draft with the result as one archive, which you complete and publish there.

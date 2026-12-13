@@ -16,6 +16,7 @@ import lzma
 import shutil
 import tarfile
 import tempfile
+import threading
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -25,6 +26,9 @@ from .results import MANIFEST, ZENODO, Dataset
 
 CACHES = ("series.json", "analysis.json", "profiles.json")
 OUTSIDE = (*CACHES, MANIFEST, ZENODO)  # files that are not part of what is archived
+# Archives under way in this process, or failed, by result: runs done, runs in all, the error.
+ARCHIVING: dict[str, dict] = {}
+_lock = threading.Lock()
 
 
 def archives() -> Path:
@@ -39,15 +43,15 @@ def compact(folder: Path) -> int:
     before the gzip goes. The bytes saved."""
     gz, xz = folder / "samples.csv.gz", folder / "samples.csv.xz"
     if not gz.exists():
-        return 0
+        return 0  # xz already, from an archive that stopped on the way
+    size = gz.stat().st_size
     raw = gzip.decompress(gz.read_bytes())
     packed = lzma.compress(raw, preset=9 | lzma.PRESET_EXTREME)
     if lzma.decompress(packed) != raw:
         raise ValueError(f"{gz} did not survive xz")
     xz.write_bytes(packed)
-    saved = gz.stat().st_size - len(packed)
     gz.unlink()
-    return saved
+    return size - len(packed)
 
 
 def digest(path: Path) -> str:
@@ -58,23 +62,55 @@ def digest(path: Path) -> str:
     return h.hexdigest()
 
 
-def freeze(dataset: Dataset) -> dict:
-    """Archives a finished private result: compact samples, no caches, a
-    manifest of what it is and the digest of every file. Returns the manifest."""
-    from . import analysis, problems
+def start(dataset: Dataset) -> None:
+    """Archives a result in the background, see freeze. ARCHIVING tells how far it is.
+    Refuses a result that cannot be archived or is being archived."""
+    ready(dataset)
+    with _lock:
+        if (now := ARCHIVING.get(dataset.name)) and not now["error"]:
+            raise ValueError(f"{dataset.name} is being archived")
+        ARCHIVING[dataset.name] = progress = {"done": 0, "total": 0, "error": None}
 
+    def work():
+        try:
+            freeze(dataset, progress)
+            ARCHIVING.pop(dataset.name, None)
+        except Exception as e:  # shown on the result's page, which offers to archive it again
+            progress["error"] = str(e) or type(e).__name__
+
+    threading.Thread(target=work, name=f"archive {dataset.name}", daemon=True).start()
+
+
+def ready(dataset: Dataset) -> None:
+    """Raises why a result cannot be archived, if it cannot."""
     if dataset.state != "private":
         raise ValueError(f"{dataset.name} is {dataset.state}: only a private result is archived")
     if dataset.status.get("state") != "finished" or dataset.meta.get("imported"):
         raise ValueError(f"{dataset.name} is not finished: only a finished result is archived")
     if problem := dataset.busy():
         raise ValueError(problem)
+
+
+def freeze(dataset: Dataset, progress: dict | None = None) -> dict:
+    """Archives a finished private result: compact samples, no caches, a
+    manifest of what it is and the digest of every file. Returns the manifest.
+    Counts the runs it compacted in progress."""
+    from . import analysis, problems
+
+    if progress is None:  # start checked it already, and would count itself as busy
+        ready(dataset)
+        progress = {}
     summary = analysis.summary(dataset)  # before the caches go, from the samples as they are
     verdict = problems.verdict(dataset)
-    saved = sum(compact(dataset.path / k.path) for k in dataset.keys() if dataset.is_done(k))
+    runs = [k for k in dataset.keys() if dataset.is_done(k)]
+    progress.update(done=0, total=len(runs))
+    saved = 0
+    for k in runs:
+        saved += compact(dataset.path / k.path)
+        progress["done"] += 1
     for cache in CACHES:
         for f in dataset.path.rglob(cache):
-            f.unlink()
+            f.unlink(missing_ok=True)
     manifest = {
         "name": dataset.name,
         "archived": datetime.now(UTC).isoformat(timespec="seconds"),

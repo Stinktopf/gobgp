@@ -258,6 +258,9 @@ class Dataset:
             return "It is running. Stop it first."
         if self.name in queued():
             return "It is queued. Stop it first."
+        from .archive import ARCHIVING
+        if (archiving := ARCHIVING.get(self.name)) and not archiving["error"]:
+            return "It is being archived."
         return None
 
     def delete(self) -> None:

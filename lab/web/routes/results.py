@@ -109,6 +109,7 @@ def result_context(dataset: Dataset, tab: str, topology: str = "", scenario: str
         "status": status,
         "queued": dataset.name in jobs.queue(),
         "again_state": simulate.again(dataset),
+        "archiving": archive.ARCHIVING.get(dataset.name),
         # The experiment file it was made from, if it is still there.
         "source": experiment.name if config.path_ok(experiment.name) and config.path(experiment.name).exists() else None,
         "topology": topology,
@@ -618,10 +619,10 @@ def result_predict_again_stop(name: str):
 
 
 @router.post("/results/{name}/archive")
-async def result_archive(name: str):
-    """Archives a finished private result, see lab/archive.py."""
+def result_archive(name: str):
+    """Starts archiving a finished private result in the background, see lab/archive.py."""
     try:
-        await run_in_threadpool(archive.freeze, find(name))
+        archive.start(find(name))
     except ValueError as e:
         return RedirectResponse(f"/results/{name}?{urlencode({'error': str(e)})}", 303)
     return RedirectResponse(f"/results/{name}", 303)

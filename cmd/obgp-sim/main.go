@@ -49,10 +49,17 @@ type example struct {
 	Of       int  `json:"of,omitempty"`
 	Affected int  `json:"affected,omitempty"`
 	InModel  bool `json:"in_model"`
-	// Spread, for less-preferred and longer-paths: per size, in how many
-	// networks the worst order came to it, the routers with a less preferred
-	// route or by how many percent the AS paths are longer in sum.
+	// Spread, for less-preferred, more-preferred, longer-paths and
+	// shorter-paths: per size, in how many networks the farthest order came
+	// to it, the routers with a less or more preferred route or by how many
+	// percent the AS paths are longer or shorter in sum.
 	Spread map[int]int `json:"spread,omitempty"`
+	// Hops, with -quality, per mode of the family: over every order of every
+	// network with relations in which the mode and BGP came to rest, the AS
+	// path lengths of the mode and of BGP in sum and the routes counted, the
+	// routers with a route in both. Divided by the routes, the average path
+	// lengths. Every example of the family carries every mode.
+	Hops map[obgpsim.Mode][3]int `json:"hops,omitempty"`
 	// In this network: per mode and deviation ("bgp/no-convergence") in how
 	// many of Orders orders of messages it showed. The instance carries the
 	// first order that showed the deviation kept.
@@ -212,6 +219,13 @@ func main() {
 		parts := strings.Split(k, "\t")
 		fmt.Printf("%-16s %-9s %-19s %8d %8d %8d  %v\n", parts[0], parts[1], parts[2], counts[k], totals[parts[0]], affected[k], inModel[parts[0]])
 	}
+	if len(found.Hops) > 0 {
+		fmt.Printf("\n%-16s %-10s %10s %10s %10s\n", "family", "mode", "routes", "avg path", "avg BGP")
+		for _, k := range slices.Sorted(maps.Keys(found.Hops)) {
+			h, parts := found.Hops[k], strings.Split(k, "\t")
+			fmt.Printf("%-16s %-10s %10d %10.4f %10.4f\n", parts[0], parts[1], h[2], float64(h[0])/float64(max(1, h[2])), float64(h[1])/float64(max(1, h[2])))
+		}
+	}
 	if *out != "" {
 		list := make([]example, 0, len(smallest))
 		for _, k := range keys {
@@ -219,6 +233,7 @@ func main() {
 			for n := 2; n <= *routers; n++ {
 				if e, ok := smallest[k][n]; ok {
 					e.Count, e.Of, e.Affected, e.InModel, e.Spread = counts[k], totals[family], affected[k], inModel[family], found.Spread[k]
+					e.Hops = hopsOf(found.Hops, family)
 					list = append(list, e)
 				}
 			}
@@ -229,6 +244,20 @@ func main() {
 			os.Exit(1)
 		}
 	}
+}
+
+// hopsOf is what Hops holds for one family, by mode.
+func hopsOf(hops map[string][3]int, family string) map[obgpsim.Mode][3]int {
+	out := map[obgpsim.Mode][3]int{}
+	for k, h := range hops {
+		if f, mode, _ := strings.Cut(k, "\t"); f == family {
+			out[obgpsim.Mode(mode)] = h
+		}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
 }
 
 // outcome is how one mode played an instance over all orders of messages.
@@ -517,6 +546,7 @@ type part struct {
 	Affected map[string]int         `json:"affected"`
 	Totals   map[string]int         `json:"totals"`
 	Spread   map[string]map[int]int `json:"spread,omitempty"`
+	Hops     map[string][3]int      `json:"hops,omitempty"` // per family and mode, see example
 	Smallest smallestOf             `json:"smallest"`
 }
 
@@ -567,7 +597,7 @@ type searcher struct {
 }
 
 func newSearcher(seeds []int64) *searcher {
-	return &searcher{seeds: seeds, p: part{Counts: map[string]int{}, Affected: map[string]int{}, Totals: map[string]int{}, Spread: map[string]map[int]int{}, Smallest: smallestOf{}}}
+	return &searcher{seeds: seeds, p: part{Counts: map[string]int{}, Affected: map[string]int{}, Totals: map[string]int{}, Spread: map[string]map[int]int{}, Hops: map[string][3]int{}, Smallest: smallestOf{}}}
 }
 
 func (s *searcher) play(net placed) {
@@ -576,7 +606,7 @@ func (s *searcher) play(net placed) {
 	p.Totals[net.Inst.Family]++
 	shown := map[string]int{}
 	first := map[string]example{}
-	worst := map[string]int{} // per less-preferred and longer-paths, its size in the worst order
+	worst := map[string]int{} // per less-preferred, more-preferred, longer-paths and shorter-paths, its size in the farthest order
 	var keys []string
 	// Per mode, the states its orders came to rest in, each with the order that first ended in it.
 	type rested struct {
@@ -589,6 +619,15 @@ func (s *searcher) play(net placed) {
 		inst := net.Inst
 		inst.Seed = seed
 		results, findings := obgpsim.Check(&inst, modes...)
+		if ref := results[obgpsim.BGP]; obgpsim.Qualities && ref.Converged && len(inst.Customers)+len(inst.Peers) > 0 {
+			for mode, r := range results {
+				if mode != obgpsim.BGP && r.Converged {
+					q, key := obgpsim.Compare(&inst, ref, r), inst.Family+"\t"+string(mode)
+					h := p.Hops[key]
+					p.Hops[key] = [3]int{h[0] + q.Sum, h[1] + q.SumBGP, h[2] + q.Routes}
+				}
+			}
+		}
 		for m, r := range results {
 			if state := obgpsim.RestState(r); state != "" {
 				if states[m] == nil {
@@ -617,10 +656,12 @@ func (s *searcher) play(net placed) {
 				shown[string(fd.Mode)+"/"+fd.Kind]++
 			}
 			switch fd.Kind {
-			case "less-preferred":
+			case "less-preferred", "more-preferred":
 				worst[key] = max(worst[key], len(fd.Routers))
 			case "longer-paths":
 				worst[key] = max(worst[key], obgpsim.Compare(&inst, results[obgpsim.BGP], results[fd.Mode]).Percent())
+			case "shorter-paths":
+				worst[key] = max(worst[key], obgpsim.Compare(&inst, results[obgpsim.BGP], results[fd.Mode]).PercentBelow())
 			}
 			if _, ok := first[key]; !ok {
 				first[key] = example{Instance: inst, Finding: fd, Results: results, Findings: findings}
@@ -689,7 +730,7 @@ func inParallel(n int, each func(func(placed) bool), total int, progress bool) (
 		name, _, _ := strings.Cut(strings.TrimLeft(a, "-"), "=")
 		return strings.HasPrefix(a, "-") && name == "progress"
 	})
-	merged := part{Counts: map[string]int{}, Affected: map[string]int{}, Totals: map[string]int{}, Spread: map[string]map[int]int{}, Smallest: smallestOf{}}
+	merged := part{Counts: map[string]int{}, Affected: map[string]int{}, Totals: map[string]int{}, Spread: map[string]map[int]int{}, Hops: map[string][3]int{}, Smallest: smallestOf{}}
 	networks := make(chan placed, n)
 	go func() {
 		for net := range each {
@@ -785,6 +826,10 @@ func inParallel(n int, each func(func(placed) bool), total int, progress bool) (
 			for w, v := range byW {
 				merged.Spread[k][w] += v
 			}
+		}
+		for k, h := range p.Hops {
+			g := merged.Hops[k]
+			merged.Hops[k] = [3]int{g[0] + h[0], g[1] + h[1], g[2] + h[2]}
 		}
 		for k, byN := range p.Smallest {
 			if merged.Smallest[k] == nil {

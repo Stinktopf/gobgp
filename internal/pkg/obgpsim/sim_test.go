@@ -1133,4 +1133,17 @@ func TestQualityPercentRoundsUp(t *testing.T) {
 	assert.Equal(t, 9, Quality{Sum: 13, SumBGP: 12}.Percent())
 	assert.Equal(t, 0, Quality{Sum: 11, SumBGP: 12}.Percent())
 	assert.Equal(t, 50, Quality{Sum: 3, SumBGP: 2}.Percent())
+	assert.Equal(t, 9, Quality{Sum: 11, SumBGP: 12}.PercentBelow())
+	assert.Equal(t, 0, Quality{Sum: 13, SumBGP: 12}.PercentBelow())
+}
+
+// Compare counts every router with a route in both but the origin, and sorts each by its
+// path length and the relation it takes its route from.
+func TestCompareSortsRoutersByLengthAndRelation(t *testing.T) {
+	inst := Instance{Routers: 4, Customers: [][2]int{{1, 0}, {2, 0}}, Peers: [][2]int{{1, 2}}}
+	ref := Result{Best: [][]uint32{{}, {AS(0)}, {AS(0)}, nil}, NextHop: []int{0, 0, 0, -1}}
+	r := Result{Best: [][]uint32{{}, {AS(2), AS(0)}, {AS(0)}, {AS(0)}}, NextHop: []int{0, 2, 0, 0}}
+	q := Compare(&inst, ref, r)
+	assert.Equal(t, Quality{LessPreferred: []int{1}, Longer: []int{1}, Sum: 3, SumBGP: 2, Routes: 2}, q)
+	assert.Equal(t, Quality{MorePreferred: []int{1}, Shorter: []int{1}, Sum: 2, SumBGP: 3, Routes: 2}, Compare(&inst, r, ref))
 }

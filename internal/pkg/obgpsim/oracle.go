@@ -11,7 +11,7 @@ import (
 // a path.
 type Finding struct {
 	Mode    Mode   `json:"mode"`
-	Kind    string `json:"kind"` // no-convergence, unreachable, loop, black-hole, leaked, forward-valley, transient-loop, transient-blocked, transient-hole, transient-lost, repeat-update, rest-states, less-preferred, longer-paths
+	Kind    string `json:"kind"` // no-convergence, unreachable, loop, black-hole, leaked, forward-valley, transient-loop, transient-blocked, transient-hole, transient-lost, repeat-update, rest-states, less-preferred, more-preferred, longer-paths, shorter-paths
 	Routers []int  `json:"routers"`
 	Detail  string `json:"detail"`
 }
@@ -31,7 +31,8 @@ var Updates bool
 
 // Qualities makes Check compare the rest state of each mode with BGP's in
 // the same order where the network has Gao-Rexford relations: routers on a
-// route of a less preferred relation, and AS paths longer in sum. No proof
+// route of a less or more preferred relation, and AS paths longer or shorter
+// in sum. No proof
 // claims either, they measure what a state that depends on the order costs.
 // Off by default, as they are no deviation from what the proofs claim.
 var Qualities bool
@@ -103,8 +104,14 @@ func Check(inst *Instance, modes ...Mode) (map[Mode]Result, []Finding) {
 			if len(q.LessPreferred) > 0 {
 				findings = append(findings, Finding{m, "less-preferred", q.LessPreferred, "these routers use a route from a less preferred relation than under BGP"})
 			}
+			if len(q.MorePreferred) > 0 {
+				findings = append(findings, Finding{m, "more-preferred", q.MorePreferred, "these routers use a route from a more preferred relation than under BGP"})
+			}
 			if q.Sum > q.SumBGP {
 				findings = append(findings, Finding{m, "longer-paths", q.Longer, fmt.Sprintf("AS paths of %d hops in sum against %d under BGP, %d%% more", q.Sum, q.SumBGP, q.Percent())})
+			}
+			if q.Sum < q.SumBGP {
+				findings = append(findings, Finding{m, "shorter-paths", q.Shorter, fmt.Sprintf("AS paths of %d hops in sum against %d under BGP, %d%% fewer", q.Sum, q.SumBGP, q.PercentBelow())})
 			}
 		}
 		findings = append(findings, forwarding(inst, m, r)...)
@@ -129,14 +136,14 @@ func Check(inst *Instance, modes ...Mode) (map[Mode]Result, []Finding) {
 // stable state, as under the Gao-Rexford rules but for its tie-break by
 // route age, it is the price of a state that depends on the order.
 type Quality struct {
-	// LessPreferred: the routers whose route comes from a neighbor of a less
-	// preferred relation than under BGP, customer before peer before
-	// provider. Empty without relations.
-	LessPreferred []int
-	// Longer: the routers whose AS path is longer than under BGP.
-	Longer []int
-	// Sum and SumBGP: the lengths of their AS paths in sum.
-	Sum, SumBGP int
+	// LessPreferred and MorePreferred: the routers whose route comes from a
+	// neighbor of a less or more preferred relation than under BGP, customer
+	// before peer before provider. Empty without relations.
+	LessPreferred, MorePreferred []int
+	// Longer and Shorter: the routers whose AS path is longer or shorter than under BGP.
+	Longer, Shorter []int
+	// Sum and SumBGP: the lengths of their AS paths in sum, over Routes routers.
+	Sum, SumBGP, Routes int
 }
 
 // Percent is by how much the sum exceeds BGP's, rounded up, 0 where it does not.
@@ -147,23 +154,40 @@ func (q Quality) Percent() int {
 	return (100*(q.Sum-q.SumBGP) + q.SumBGP - 1) / q.SumBGP
 }
 
-// Compare tells the Quality of r against ref, BGP's result on the same instance and seed.
+// PercentBelow is by how much the sum falls short of BGP's, rounded up, 0 where it does not.
+func (q Quality) PercentBelow() int {
+	if q.Sum >= q.SumBGP {
+		return 0
+	}
+	return (100*(q.SumBGP-q.Sum) + q.SumBGP - 1) / q.SumBGP
+}
+
+// Compare tells the Quality of r against ref, BGP's result on the same
+// instance and seed, over the routers with a route in both, the origin left out.
 func Compare(inst *Instance, ref, r Result) Quality {
 	var q Quality
 	rel := relations(inst)
 	for i := range r.Best {
-		if i >= len(ref.Best) || r.Best[i] == nil || ref.Best[i] == nil {
+		if i >= len(ref.Best) || len(r.Best[i]) == 0 || len(ref.Best[i]) == 0 { // none, or the origin's own
 			continue
 		}
 		q.Sum += len(r.Best[i])
 		q.SumBGP += len(ref.Best[i])
-		if len(r.Best[i]) > len(ref.Best[i]) {
+		q.Routes++
+		switch {
+		case len(r.Best[i]) > len(ref.Best[i]):
 			q.Longer = append(q.Longer, i)
+		case len(r.Best[i]) < len(ref.Best[i]):
+			q.Shorter = append(q.Shorter, i)
 		}
 		if i < len(r.NextHop) && i < len(ref.NextHop) {
 			mine, theirs := relationPref[rel[[2]int{i, r.NextHop[i]}]], relationPref[rel[[2]int{i, ref.NextHop[i]}]]
-			if mine > 0 && theirs > 0 && mine < theirs {
+			switch {
+			case mine == 0 || theirs == 0:
+			case mine < theirs:
 				q.LessPreferred = append(q.LessPreferred, i)
+			case mine > theirs:
+				q.MorePreferred = append(q.MorePreferred, i)
 			}
 		}
 	}

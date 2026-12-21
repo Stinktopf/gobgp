@@ -23,7 +23,9 @@
   "repeat-update": hit ~ (" sends" if rs | length == 1 else " send") ~ " a neighbor more than one update",
   "rest-states": "Orders of messages end in different rest states, " ~ hit ~ " forward" ~ ("s" if rs | length == 1) ~ " otherwise",
   "less-preferred": hit ~ (" takes" if rs | length == 1 else " take") ~ " a less preferred route than under BGP",
+  "more-preferred": hit ~ (" takes" if rs | length == 1 else " take") ~ " a more preferred route than under BGP",
   "longer-paths": "AS paths are longer in sum than under BGP",
+  "shorter-paths": "AS paths are shorter in sum than under BGP",
 } %}
 {% block title %}{{ title.get(f.kind, f.kind) | capitalize }} – Simulation – OBGP Lab{% endblock %}
 {% block head %}<script src="{{ static('sim-map.js') }}" defer></script><script src="{{ static('simulation.js') }}" defer></script>{% endblock %}

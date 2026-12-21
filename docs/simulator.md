@@ -32,8 +32,10 @@ never comes to rest.
   path and, with a table per neighbor, where it sends each neighbor's packets. More than one is a case,
   `rest-states`, with how many and the routers that forward otherwise. A prediction gives the number per mode.
 - **Quality:** where the network has Gao-Rexford relations, each mode's rest state against BGP's in the
-  same order (`-quality`): routers on a route of a less preferred relation, `less-preferred`, and AS paths
-  longer in sum, `longer-paths`. Each says in how many networks its worst order came to which size.
+  same order (`-quality`): routers on a route of a less or more preferred relation, `less-preferred` and
+  `more-preferred`, and AS paths longer or shorter in sum, `longer-paths` and `shorter-paths`. Each says in
+  how many networks its farthest order came to which size. Every case of the family also carries the
+  average path length of each mode and of BGP, over the routers with a route in both, the origin left out.
 - **No rest:** a run without rest that returns to an earlier state, every session with messages served
   and a second passed, has an order without end: repeating it never rests. A run stops at 20,000
   messages otherwise and is undecided.

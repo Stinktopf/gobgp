@@ -1361,7 +1361,7 @@ def export(examples: list[dict], prefix: str = "sim", overwrite: bool = False, n
             continue
         seen.add((family, finding["kind"]))
         name = (given if not written and not skipped else None) or f"{prefix}-{family}-{finding['mode']}-{finding['kind']}"
-        if finding["kind"] in ("less-preferred", "longer-paths"):  # the lab has no check against BGP's rest state in the same order
+        if finding["kind"] in ("less-preferred", "more-preferred", "longer-paths", "shorter-paths"):  # the lab has no check against BGP's rest state in the same order
             skipped[name] = ["the lab cannot compare a run with BGP's in the same order of messages"]
             continue
         inst = {**inst, "events": [*inst.get("events", []), *filter(None, [expectation(example)])]}

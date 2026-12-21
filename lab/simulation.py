@@ -316,7 +316,7 @@ def searches() -> list[dict]:
 
 KINDS = ("unreachable", "black-hole", "loop", "no-convergence", "leaked", "forward-valley", "inconsistent-export",
          "transient-loop", "transient-blocked", "transient-hole", "transient-lost", "repeat-update", "rest-states",
-         "less-preferred", "longer-paths")
+         "less-preferred", "more-preferred", "longer-paths", "shorter-paths")
 
 
 CLAIMED = ("no-convergence", "loop")  # what the proof rules out inside its model: no rest, loops at rest
@@ -620,7 +620,7 @@ def to_lab(search_id: str, case_id: int) -> str:
 SHOWN_BY = {"unreachable": ("reach",), "black-hole": ("holes", "holes-alone"), "loop": ("loops",),
             "no-convergence": ("rest-end", "rest-step", "rest-final"), "leaked": ("policy", "policy-alone"), "forward-valley": (), "inconsistent-export": (),
             "transient-loop": ("loops-way",), "transient-blocked": ("blocked",), "transient-hole": ("holes-way",), "transient-lost": (), "repeat-update": (), "rest-states": (),
-            "less-preferred": (), "longer-paths": ()}
+            "less-preferred": (), "more-preferred": (), "longer-paths": (), "shorter-paths": ()}
 
 
 def played(search_id: str, case_id: int, kind: str) -> list[dict]:

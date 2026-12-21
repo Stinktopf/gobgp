@@ -22,7 +22,7 @@ def finished(lab_files, name="r"):
     (run / "run.json").write_text("{}")
     (run / "series.json").write_text("{}")
     (path / "analysis.json").write_text("{}")
-    (path / "dataset.json").write_text(json.dumps({"commits": {"v": "abc"}}))
+    (path / "dataset.json").write_text(json.dumps({"commits": {"v": "abc"}, "host": {"hostname": "box", "cpus": 8}}))
     d = Dataset(path)
     d.__class__ = type("D", (Dataset,), {"status": {"state": "finished"}, "experiment": type("E", (), {"model_dump": lambda self, mode=None: {"name": "e"}})(),
                                           "keys": lambda self: [type("K", (), {"path": "t/v/s/1"})()], "is_done": lambda self, k: True})
@@ -42,6 +42,7 @@ def test_an_archived_result_keeps_every_sample_in_xz_with_a_manifest_and_stays_a
     assert d.state == "archived" and not (run / "samples.csv.gz").exists() and lzma.decompress((run / "samples.csv.xz").read_bytes()) == CSV
     assert not (run / "series.json").exists() and not (d.path / "analysis.json").exists()
     assert m["commits"] == {"v": "abc"} and "t/v/s/1/samples.csv.xz" in m["files"] and archive.check(d.path) == []
+    assert json.loads((d.path / "dataset.json").read_text())["host"] == {"cpus": 8}  # published without the host's name
     (d.path / "analysis.json").write_text("{}")  # a cache the lab makes again is no change
     assert archive.check(d.path) == []
     with pytest.raises(ValueError, match="Unarchive"):

@@ -91,6 +91,14 @@ def ready(dataset: Dataset) -> None:
         raise ValueError(problem)
 
 
+def forget_host(folder: Path) -> None:
+    """Drops the host name that results before December recorded: an archive is published."""
+    path = folder / "dataset.json"
+    meta = json.loads(path.read_text())
+    if meta.get("host", {}).pop("hostname", None) is not None:
+        write_atomic(path, json.dumps(meta, indent=2))
+
+
 def freeze(dataset: Dataset, progress: dict | None = None) -> dict:
     """Archives a finished private result: compact samples, no caches, a
     manifest of what it is and the digest of every file. Returns the manifest.
@@ -111,6 +119,8 @@ def freeze(dataset: Dataset, progress: dict | None = None) -> dict:
     for cache in CACHES:
         for f in dataset.path.rglob(cache):
             f.unlink(missing_ok=True)
+    forget_host(dataset.path)
+    dataset.meta.get("host", {}).pop("hostname", None)
     manifest = {
         "name": dataset.name,
         "archived": datetime.now(UTC).isoformat(timespec="seconds"),

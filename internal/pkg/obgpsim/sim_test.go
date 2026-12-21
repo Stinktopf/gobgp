@@ -1105,3 +1105,32 @@ func TestALostLinkCanCostARouterItsOwnRouteThoughAPathRemains(t *testing.T) {
 		assert.Empty(t, kinds[BGP])
 	}
 }
+
+// With a table per neighbor, router 1 of this Gao-Rexford network forwards
+// its own packets on its peer route where BGP takes its customer route: the
+// comparison with BGP's rest state names it, and nothing without relations.
+func TestQualitiesNameARouteOfALessPreferredRelation(t *testing.T) {
+	Qualities, PerNeighbor = true, true
+	defer func() { Qualities, PerNeighbor = false, false }()
+	for _, inst := range Instances(familyNamed("gao-rexford"), 4, []int64{1, 2, 3}) {
+		results, findings := Check(&inst, OBGP)
+		if results[OBGP].NextHop[1] != 0 || results[BGP].NextHop[1] != 2 {
+			continue
+		}
+		assert.Contains(t, findings, Finding{OBGP, "less-preferred", []int{1}, "these routers use a route from a less preferred relation than under BGP"})
+		q := Compare(&inst, results[BGP], results[OBGP])
+		assert.Equal(t, []int{1}, q.LessPreferred)
+		plain := inst
+		plain.Customers, plain.Peers = nil, nil
+		_, findings = Check(&plain, OBGP)
+		assert.False(t, slices.ContainsFunc(findings, func(f Finding) bool { return f.Kind == "less-preferred" || f.Kind == "longer-paths" }))
+		return
+	}
+	t.Fatal("no router takes a peer route where BGP takes a customer route")
+}
+
+func TestQualityPercentRoundsUp(t *testing.T) {
+	assert.Equal(t, 9, Quality{Sum: 13, SumBGP: 12}.Percent())
+	assert.Equal(t, 0, Quality{Sum: 11, SumBGP: 12}.Percent())
+	assert.Equal(t, 50, Quality{Sum: 3, SumBGP: 2}.Percent())
+}

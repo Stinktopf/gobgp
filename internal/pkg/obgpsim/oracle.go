@@ -11,7 +11,7 @@ import (
 // a path.
 type Finding struct {
 	Mode    Mode   `json:"mode"`
-	Kind    string `json:"kind"` // no-convergence, unreachable, loop, black-hole, leaked, forward-valley, transient-loop, transient-blocked, transient-hole, transient-lost, repeat-update, rest-states
+	Kind    string `json:"kind"` // no-convergence, unreachable, loop, black-hole, leaked, forward-valley, transient-loop, transient-blocked, transient-hole, transient-lost, repeat-update, rest-states, less-preferred, longer-paths
 	Routers []int  `json:"routers"`
 	Detail  string `json:"detail"`
 }
@@ -28,6 +28,13 @@ var Transient bool
 // every export of OBGP then changes once at most. Off by default, as the lab
 // does not know the kind.
 var Updates bool
+
+// Qualities makes Check compare the rest state of each mode with BGP's in
+// the same order where the network has Gao-Rexford relations: routers on a
+// route of a less preferred relation, and AS paths longer in sum. No proof
+// claims either, they measure what a state that depends on the order costs.
+// Off by default, as they are no deviation from what the proofs claim.
+var Qualities bool
 
 // MaxSteps bounds a run: a network still busy then counts as not converging.
 const MaxSteps = 20000
@@ -89,6 +96,16 @@ func Check(inst *Instance, modes ...Mode) (map[Mode]Result, []Finding) {
 			if len(lost) > 0 {
 				findings = append(findings, Finding{m, "unreachable", lost, "BGP has a path, this mode none"})
 			}
+			q := Compare(inst, ref, r)
+			if !Qualities || len(inst.Customers)+len(inst.Peers) == 0 {
+				q = Quality{}
+			}
+			if len(q.LessPreferred) > 0 {
+				findings = append(findings, Finding{m, "less-preferred", q.LessPreferred, "these routers use a route from a less preferred relation than under BGP"})
+			}
+			if q.Sum > q.SumBGP {
+				findings = append(findings, Finding{m, "longer-paths", q.Longer, fmt.Sprintf("AS paths of %d hops in sum against %d under BGP, %d%% more", q.Sum, q.SumBGP, q.Percent())})
+			}
 		}
 		findings = append(findings, forwarding(inst, m, r)...)
 		if m != BGP {
@@ -105,6 +122,52 @@ func Check(inst *Instance, modes ...Mode) (map[Mode]Result, []Finding) {
 		}
 	}
 	return results, findings
+}
+
+// Quality is how the rest state of a mode compares with BGP's in the same
+// order, over the routers that have a route in both. Where BGP has one
+// stable state, as under the Gao-Rexford rules but for its tie-break by
+// route age, it is the price of a state that depends on the order.
+type Quality struct {
+	// LessPreferred: the routers whose route comes from a neighbor of a less
+	// preferred relation than under BGP, customer before peer before
+	// provider. Empty without relations.
+	LessPreferred []int
+	// Longer: the routers whose AS path is longer than under BGP.
+	Longer []int
+	// Sum and SumBGP: the lengths of their AS paths in sum.
+	Sum, SumBGP int
+}
+
+// Percent is by how much the sum exceeds BGP's, rounded up, 0 where it does not.
+func (q Quality) Percent() int {
+	if q.Sum <= q.SumBGP || q.SumBGP == 0 {
+		return 0
+	}
+	return (100*(q.Sum-q.SumBGP) + q.SumBGP - 1) / q.SumBGP
+}
+
+// Compare tells the Quality of r against ref, BGP's result on the same instance and seed.
+func Compare(inst *Instance, ref, r Result) Quality {
+	var q Quality
+	rel := relations(inst)
+	for i := range r.Best {
+		if i >= len(ref.Best) || r.Best[i] == nil || ref.Best[i] == nil {
+			continue
+		}
+		q.Sum += len(r.Best[i])
+		q.SumBGP += len(ref.Best[i])
+		if len(r.Best[i]) > len(ref.Best[i]) {
+			q.Longer = append(q.Longer, i)
+		}
+		if i < len(r.NextHop) && i < len(ref.NextHop) {
+			mine, theirs := relationPref[rel[[2]int{i, r.NextHop[i]}]], relationPref[rel[[2]int{i, ref.NextHop[i]}]]
+			if mine > 0 && theirs > 0 && mine < theirs {
+				q.LessPreferred = append(q.LessPreferred, i)
+			}
+		}
+	}
+	return q
 }
 
 // onlyAnnounced: the run's only change is the origin's announcement, no

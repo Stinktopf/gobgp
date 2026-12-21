@@ -49,6 +49,10 @@ type example struct {
 	Of       int  `json:"of,omitempty"`
 	Affected int  `json:"affected,omitempty"`
 	InModel  bool `json:"in_model"`
+	// Spread, for less-preferred and longer-paths: per size, in how many
+	// networks the worst order came to it, the routers with a less preferred
+	// route or by how many percent the AS paths are longer in sum.
+	Spread map[int]int `json:"spread,omitempty"`
 	// In this network: per mode and deviation ("bgp/no-convergence") in how
 	// many of Orders orders of messages it showed. The instance carries the
 	// first order that showed the deviation kept.
@@ -66,6 +70,7 @@ func main() {
 	instance := flag.String("instance", "", "play this network, a JSON file of an instance, - for stdin")
 	asJSON = flag.Bool("json", false, "with -trace: write every step as JSON, for the lab's Simulation")
 	transient := flag.Bool("transient", false, "also report the way: forwarding loops, routers blocked waiting for a refresh, routers without a route; BGP included")
+	qualities := flag.Bool("quality", false, "also compare the rest state of each mode with BGP's in the same order where the network has Gao-Rexford relations: routers on a less preferred route, AS paths longer in sum")
 	updates := flag.Bool("updates", false, "also report a session that carried more than one update after the origin's announcement alone, in an OBGP mode")
 	tunnel := flag.Bool("tunnel", false, "forward inside an AS over tunnels to the exit, as MPLS")
 	perNeighbor := flag.Bool("per-neighbor", false, "OBGP with a table per eBGP neighbor, as GOBGP_OPERA_EXPORT=neighbor, bgp-pn (NS-BGP) always has them")
@@ -81,6 +86,7 @@ func main() {
 	flag.Parse()
 	obgpsim.Transient = *transient
 	obgpsim.Updates = *updates
+	obgpsim.Qualities = *qualities
 	obgpsim.Tunnel = *tunnel
 	obgpsim.PerNeighbor = *perNeighbor
 	obgpsim.OwnPathsOut = *ownOut
@@ -212,7 +218,7 @@ func main() {
 			family := strings.Split(k, "\t")[0]
 			for n := 2; n <= *routers; n++ {
 				if e, ok := smallest[k][n]; ok {
-					e.Count, e.Of, e.Affected, e.InModel = counts[k], totals[family], affected[k], inModel[family]
+					e.Count, e.Of, e.Affected, e.InModel, e.Spread = counts[k], totals[family], affected[k], inModel[family], found.Spread[k]
 					list = append(list, e)
 				}
 			}
@@ -507,10 +513,11 @@ func btoi(b bool) int {
 // how often, at how many routers, and its smallest example per number of
 // routers, each with its place in the order of all networks.
 type part struct {
-	Counts   map[string]int `json:"counts"`
-	Affected map[string]int `json:"affected"`
-	Totals   map[string]int `json:"totals"`
-	Smallest smallestOf     `json:"smallest"`
+	Counts   map[string]int         `json:"counts"`
+	Affected map[string]int         `json:"affected"`
+	Totals   map[string]int         `json:"totals"`
+	Spread   map[string]map[int]int `json:"spread,omitempty"`
+	Smallest smallestOf             `json:"smallest"`
 }
 
 type placedExample struct {
@@ -560,7 +567,7 @@ type searcher struct {
 }
 
 func newSearcher(seeds []int64) *searcher {
-	return &searcher{seeds: seeds, p: part{Counts: map[string]int{}, Affected: map[string]int{}, Totals: map[string]int{}, Smallest: smallestOf{}}}
+	return &searcher{seeds: seeds, p: part{Counts: map[string]int{}, Affected: map[string]int{}, Totals: map[string]int{}, Spread: map[string]map[int]int{}, Smallest: smallestOf{}}}
 }
 
 func (s *searcher) play(net placed) {
@@ -569,6 +576,7 @@ func (s *searcher) play(net placed) {
 	p.Totals[net.Inst.Family]++
 	shown := map[string]int{}
 	first := map[string]example{}
+	worst := map[string]int{} // per less-preferred and longer-paths, its size in the worst order
 	var keys []string
 	// Per mode, the states its orders came to rest in, each with the order that first ended in it.
 	type rested struct {
@@ -608,6 +616,12 @@ func (s *searcher) play(net placed) {
 			if fd.Kind != "no-convergence" {
 				shown[string(fd.Mode)+"/"+fd.Kind]++
 			}
+			switch fd.Kind {
+			case "less-preferred":
+				worst[key] = max(worst[key], len(fd.Routers))
+			case "longer-paths":
+				worst[key] = max(worst[key], obgpsim.Compare(&inst, results[obgpsim.BGP], results[fd.Mode]).Percent())
+			}
 			if _, ok := first[key]; !ok {
 				first[key] = example{Instance: inst, Finding: fd, Results: results, Findings: findings}
 				keys = append(keys, key)
@@ -639,6 +653,12 @@ func (s *searcher) play(net placed) {
 		e.Shown, e.Orders = shown, len(seeds)
 		p.Counts[key]++
 		p.Affected[key] += len(e.Finding.Routers)
+		if w, ok := worst[key]; ok {
+			if p.Spread[key] == nil {
+				p.Spread[key] = map[int]int{}
+			}
+			p.Spread[key][w]++
+		}
 		if p.Smallest[key] == nil {
 			p.Smallest[key] = map[int]placedExample{}
 		}
@@ -669,7 +689,7 @@ func inParallel(n int, each func(func(placed) bool), total int, progress bool) (
 		name, _, _ := strings.Cut(strings.TrimLeft(a, "-"), "=")
 		return strings.HasPrefix(a, "-") && name == "progress"
 	})
-	merged := part{Counts: map[string]int{}, Affected: map[string]int{}, Totals: map[string]int{}, Smallest: smallestOf{}}
+	merged := part{Counts: map[string]int{}, Affected: map[string]int{}, Totals: map[string]int{}, Spread: map[string]map[int]int{}, Smallest: smallestOf{}}
 	networks := make(chan placed, n)
 	go func() {
 		for net := range each {
@@ -757,6 +777,14 @@ func inParallel(n int, each func(func(placed) bool), total int, progress bool) (
 		}
 		for k, v := range p.Totals {
 			merged.Totals[k] += v
+		}
+		for k, byW := range p.Spread {
+			if merged.Spread[k] == nil {
+				merged.Spread[k] = map[int]int{}
+			}
+			for w, v := range byW {
+				merged.Spread[k][w] += v
+			}
 		}
 		for k, byN := range p.Smallest {
 			if merged.Smallest[k] == nil {

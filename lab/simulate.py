@@ -1301,7 +1301,7 @@ def search(routers: int = 4, seeds: int = 20, family: str = "", transient: bool 
         workers = search_workers()
         _simulator(["-routers", str(routers), "-seeds", str(seeds), "-out", str(out), *(["-family", family] if family else []),
                     *(["-workers", str(workers)] if workers else []),
-                    *(["-transient"] if transient else []), "-updates", *(["-both-tables"] if tables == "both" else ["-per-neighbor"] if tables else []), *(["-progress"] if progress else [])],
+                    *(["-transient"] if transient else []), "-updates", "-quality", *(["-both-tables"] if tables == "both" else ["-per-neighbor"] if tables else []), *(["-progress"] if progress else [])],
                    timeout=SEARCH_HOURS * 3600, guest=True, started=started, progress=progress)
         found = json.loads(out.read_text())
     if tables and tables != "both":
@@ -1361,6 +1361,9 @@ def export(examples: list[dict], prefix: str = "sim", overwrite: bool = False, n
             continue
         seen.add((family, finding["kind"]))
         name = (given if not written and not skipped else None) or f"{prefix}-{family}-{finding['mode']}-{finding['kind']}"
+        if finding["kind"] in ("less-preferred", "longer-paths"):  # the lab has no check against BGP's rest state in the same order
+            skipped[name] = ["the lab cannot compare a run with BGP's in the same order of messages"]
+            continue
         inst = {**inst, "events": [*inst.get("events", []), *filter(None, [expectation(example)])]}
         try:
             t, s = from_instance(inst, name)

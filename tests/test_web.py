@@ -1098,6 +1098,19 @@ def test_a_new_benchmark_starts_with_every_mode_ticked(client):
     assert 'value="obgp-paper-pn"' not in page and 'name="bench_feed"' in page
 
 
+def test_a_result_whose_profiles_stop_before_rest_greys_its_benchmark_link(client, monkeypatch):
+    from lab.results import Dataset
+    from lab.web.routes import performance as area
+    e = Dataset.find("ifip-networking-2026").experiment
+    e = e.model_copy(update={"sampling": e.sampling.model_copy(update={"profile_s": 30.0})})
+    monkeypatch.setattr(Dataset, "experiment", property(lambda self: e))
+    monkeypatch.setattr(area, "kind_of", lambda d: None)
+    page = client.get("/results/ifip-networking-2026?tab=runs").text
+    assert 'href="/benchmark/ifip-networking-2026' not in page and "no CPU profile reached rest uncut" in page
+    monkeypatch.setattr(area, "kind_of", lambda d: "profiled")
+    assert 'href="/benchmark/ifip-networking-2026' in client.get("/results/ifip-networking-2026?tab=runs").text
+
+
 def test_benchmarks_have_a_category_of_their_own(lab_files, monkeypatch):
     from lab.web import groups
     assert groups.of_experiment("benchmark-x") == "Benchmark"

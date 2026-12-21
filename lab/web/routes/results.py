@@ -142,6 +142,10 @@ def result_context(dataset: Dataset, tab: str, topology: str = "", scenario: str
         context["primary"] = analysis.primary(dataset) if experiment.primary else None
     # Profiles or a speed rule: the result links to the Benchmark area.
     context["performance_on"] = experiment.sampling.profile_s > 0 or experiment.speed is not None
+    if context["performance_on"]:
+        from .performance import kind_of  # it imports this module
+
+        context["performance_ready"] = kind_of(dataset) is not None
     if dataset.state == "archived":
         from ... import zenodo
 

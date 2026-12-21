@@ -1,0 +1,31 @@
+{% extends "base.html" %}
+{% from "macros.html" import problem, icon, group_body %}
+{% block title %}{{ label }} – OBGP Lab{% endblock %}
+{% block content %}
+<p class="mb-2 text-sm"><a href="/model-checks/{{ check.id }}" class="muted hover:underline">← {{ check.spec }}.tla</a></p>
+<h1 class="mb-2 font-mono text-xl font-semibold break-all">{{ label }}</h1>
+<p class="muted mb-4 text-sm" id="config-verdict"{% if live %} hx-get="/model-checks/{{ check.id }}/config?name={{ config | urlencode }}" hx-trigger="every 10s" hx-select="#config-verdict" hx-swap="outerHTML"{% endif %}>{{ verdict }}{% if result.states is not none %}, {{ "{:,}".format(result.states) }} states{% endif %}{% if result.depth is not none %}, depth {{ result.depth }}{% endif %}{% if result.seconds is not none %}, {{ result.seconds | duration }}{% endif %}.{% if expect %} Expects {{ expect }} violated.{% endif %}</p>
+{{ problem(result.error if outcome == "unexpected" else "") }}
+{% if trace %}
+<h2 class="mb-2 text-sm font-medium">{% if result.error %}{{ result.error | replace("Error: ", "") }} {% endif %}The behavior TLC found, {{ trace | length }} states, each with what changed.</h2>
+<ol class="mb-6 space-y-3">
+  {% for st in trace %}
+  <li class="card p-3 text-sm">
+    <p class="mb-2 font-medium break-words">{{ st.title }}{% if st.same %} <span class="muted text-xs font-normal">{{ st.same }} variables unchanged</span>{% endif %}</p>
+    <dl class="grid grid-cols-1 gap-x-4 gap-y-1 sm:grid-cols-[max-content_1fr]">
+      {% for name, value in st.vars %}<dt class="muted font-mono text-xs">{{ name }}</dt><dd class="font-mono text-xs break-all whitespace-pre-wrap">{{ value }}</dd>{% endfor %}
+    </dl>
+  </li>
+  {% endfor %}
+</ol>
+{% endif %}
+<table class="list card mb-6" data-groups="model-check-config" data-fixed data-folded="output">
+  {% call group_body("config", 1, cfg.count("\n") + 1 if cfg else 0, "Configuration") %}
+  <tr><td><pre class="font-mono text-xs whitespace-pre-wrap">{{ cfg }}</pre></td></tr>
+  {% endcall %}
+  {% call group_body("output", 1, (log or "").count("\n") + 1 if log else 0, "TLC output") %}
+  <tr><td><pre id="config-log"{% if live %} hx-get="/model-checks/{{ check.id }}/config?name={{ config | urlencode }}" hx-trigger="every 10s" hx-select="#config-log" hx-swap="outerHTML"{% endif %} class="max-h-[60vh] overflow-auto font-mono text-xs break-all whitespace-pre-wrap">{{ log or "No output yet." }}</pre></td></tr>
+  {% endcall %}
+</table>
+<script src="{{ static('groups.js') }}"></script>
+{% endblock %}

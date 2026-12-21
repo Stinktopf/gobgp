@@ -14,7 +14,7 @@
   const holder = (g) => (g.matches("tbody") ? g : g.querySelector("[data-group-items]"));
 
   // Folding
-  const folded = new Set(UI.stored(key, []));
+  const folded = new Set(UI.stored(key, (list.dataset.folded || "").split(",").filter(Boolean)));  // data-folded: folded until a person unfolds
   const fold = (g, on) => {
     g.classList.toggle("folded", on);
     g.querySelector("[data-group-toggle]")?.setAttribute("aria-expanded", !on);

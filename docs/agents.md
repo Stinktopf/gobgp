@@ -4,11 +4,13 @@ An agent operates the lab over MCP (`/mcp`) or HTTP (`/api/v1`), with a token fr
 
 | Scope | May |
 |---|---|
-| read | read status, results, single runs with their samples and loops on the way, CPU profiles and the speed verdict, the host's load by minute, logs, experiments, scenarios, topologies, the simulator's searches, and stars and notes, and get a download address |
-| control | also change and delete experiments and scenarios, start, stop and resume results, pause and resume the queue and put a result before the running one, fetch archived results, start and stop a simulator search, let the simulator play a topology and scenario, star results, searches and cases and note, edit and delete notes, and update the lab |
+| read | read status, results, single runs with their samples and loops on the way, CPU profiles and the speed verdict, the host's load by minute, logs, experiments, scenarios, topologies, the simulator's searches, model checks with their verdicts and TLC's output, and stars and notes, and get a download address |
+| control | also change and delete experiments and scenarios, start, stop and resume results, pause and resume the queue and put a result before the running one, fetch archived results, searches and model checks, start and stop a simulator search, start, stop, resume, run again and delete a model check, let the simulator play a topology and scenario, star results, searches and cases and note, edit and delete notes, and update the lab |
 
 The MCP server describes its tools itself. The simulator's searches are also over HTTP, under
 `/api/v1/simulation/searches`.
+
+A model check runs TLC on a TLA+ specification the agent sends with `start_model_check`. It waits in the queue as a search does, checks one configuration after another on the CPUs the lab may use, in the image `obgp-lab/java:21`, and keeps the files under the lab's settings on this host, never in a result or an archive. TLC counts as the lab's in the host load. TLC does not check deadlock. A configuration names the violation it expects in a line `\* expect: Inv violated`, or `\* expect: Temporal violated` for a temporal property. A pause stops TLC at once, and its configuration runs again from the start on resume. A pause or a stop keeps the verdicts it has, and a resume goes on with the configurations left, with more hours for those out of time if asked. Run again starts a new check of the same files from the start. The Model checks area lists the checks, each with its verdicts, TLC's output and its files, and `status`, `model_check`, `model_check_log` and `model_check_file` tell the same over MCP.
 
 Stars and notes are the lab's own, for everyone and without an author, the same whether a person or an agent
 set them. They stay out of downloads and archived results.

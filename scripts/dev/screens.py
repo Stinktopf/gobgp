@@ -64,6 +64,9 @@ def serve():
     if searches.is_dir():  # the Simulation shows the searches at hand
         (settings / "obgp-lab").mkdir()
         (settings / "obgp-lab" / "simulation").symlink_to(searches)
+    if (checks := searches.parent / "tla").is_dir():  # and the model checks
+        (settings / "obgp-lab").mkdir(exist_ok=True)
+        (settings / "obgp-lab" / "tla").symlink_to(checks)
     subprocess.run([sys.executable, "-c", f"from lab.web import auth; auth.set_password({PASSWORD!r})"], cwd=REPO, env=env, check=True)
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))

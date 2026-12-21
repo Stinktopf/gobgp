@@ -446,7 +446,7 @@ document.addEventListener("click", async (e) => {
 
 // Confirmation: a button with data-confirm="Question?" asks first, in a
 // dialog of the lab, then posts to its data-action, or else to the action
-// of its form. Its answer is red, unless data-confirm-safe says that
+// of its form, with the fields of that form. Its answer is red, unless data-confirm-safe says that
 // nothing is lost, e.g. for starting a run. The target is taken when asked, because htmx may have
 // replaced the button meanwhile.
 document.addEventListener("click", (e) => {
@@ -454,6 +454,8 @@ document.addEventListener("click", (e) => {
   if (!button) return;
   e.preventDefault();
   const action = button.dataset.action || button.form.action;
+  // The fields of its form go with it, e.g. hidden ones, taken now as htmx may replace the form.
+  const fields = !button.dataset.action && button.form ? [...new FormData(button.form)].filter(([, v]) => typeof v === "string") : [];
   const dialog = document.getElementById("confirm");
   dialog.querySelector("[data-title]").textContent = button.dataset.confirm;
   dialog.querySelector("[data-text]").textContent = button.dataset.confirmText || "";
@@ -465,6 +467,7 @@ document.addEventListener("click", (e) => {
     if (b.value !== "yes") return;
     document.dispatchEvent(new CustomEvent("lab:leave"));  // the page goes, saved or not
     const form = Object.assign(document.createElement("form"), { method: "post", action });
+    for (const [name, value] of fields) form.append(Object.assign(document.createElement("input"), { type: "hidden", name, value }));
     document.body.append(form);
     form.submit();
   }));

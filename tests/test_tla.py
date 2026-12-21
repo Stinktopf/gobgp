@@ -1,0 +1,276 @@
+import pytest
+
+from lab import tla
+from lab.results import queued
+
+SPEC = {"MC.tla": "---- MODULE MC ----\n====\n", "cfg/a.cfg": "SPECIFICATION Spec\n", "cfg/b.cfg": "SPECIFICATION Spec\n"}
+
+OK = """Model checking completed. No error has been found.
+  Estimates of the probability that TLC did not check all reachable states
+5689155 states generated, 1216068 distinct states found, 0 states left on queue.
+The depth of the complete state graph search is 41.
+"""
+VIOLATED = """Error: Invariant ReachAtRest is violated.
+Error: The behavior up to this point is:
+122 states generated, 77 distinct states found, 41 states left on queue.
+"""
+CUT = """Progress(21) at 2026-10-28 16:51:34: 1,690,092 states generated (25,917 s/min), 451,436 distinct states found (6,273 ds/min), 105,170 states left on queue.
+"""
+
+
+def test_tlc_output_gives_a_verdict():
+    assert tla.parse(OK) == {"verdict": "ok", "states": 1216068, "depth": 41}
+    failed = tla.parse(VIOLATED)
+    assert failed["verdict"] == "failed" and "ReachAtRest is violated" in failed["error"] and failed["states"] == 77
+    assert tla.parse(CUT, timed_out=True) == {"verdict": "time", "states": 451436, "depth": None}
+    assert tla.parse("***Parse Error***\n")["verdict"] == "failed"
+    assert tla.parse(CUT)["error"] == "TLC ended without a verdict"  # ended early without a timeout: never ok
+
+
+def test_files_are_checked_before_a_check_is_kept(lab_files):
+    assert tla.validate(SPEC, "MC", []) == ["cfg/a.cfg", "cfg/b.cfg"]
+    for files, spec, configs, why in (({}, "MC", [], "needs files"), ({**SPEC, "../x.tla": ""}, "MC", [], "Names"),
+                                      (SPEC, "Other", [], "Other.tla"), (SPEC, "MC", ["cfg/c.cfg"], "cfg/c.cfg"),
+                                      ({"MC.tla": "x"}, "MC", [], "No configuration"),
+                                      ({**SPEC, "big.tla": "x" * (tla.MAX_BYTES + 1)}, "MC", [], "larger")):
+        with pytest.raises(ValueError, match=why):
+            tla.validate(files, spec, configs)
+    with pytest.raises(ValueError, match="Hours"):
+        tla.start(SPEC, hours=0)
+    assert tla.checks() == []
+
+
+def test_a_check_waits_in_the_queue_runs_each_configuration_once_and_keeps_its_files_private(lab_files, monkeypatch):
+    ran = []
+
+    def one(entry, cfg, workers, heap):
+        ran.append(cfg)
+        return {"verdict": "ok" if cfg == "cfg/a.cfg" else "time", "states": 3, "depth": 2, "seconds": 0.1}
+    monkeypatch.setattr(tla, "_run_one", one)
+    monkeypatch.setattr(tla, "resources", lambda: (4, 2048))
+    check_id = tla.start(SPEC, by="agent")
+    assert tla.queue_name(check_id) in queued() and tla.check(check_id)["state"] == "queued"
+    assert (tla.folder() / check_id / "spec" / "cfg" / "a.cfg").exists()
+    assert str(tla.folder()).startswith(str(tla.config.SETTINGS))  # beside the settings, never under results
+    done = tla.execute(check_id)
+    assert done["state"] == "done" and ran == ["cfg/a.cfg", "cfg/b.cfg"] and tla.queue_name(check_id) not in queued()
+    assert tla.summary(done) == {"holds": 1, "expected": 0, "unexpected": 0, "time": 1, "left": 0}
+    assert done["workers"] == 4 and done["heap_mb"] == 2048
+
+
+def test_a_paused_check_goes_on_with_the_configurations_left(lab_files, monkeypatch):
+    ran = []
+    monkeypatch.setattr(tla, "resources", lambda: (1, 2048))
+    check_id = tla.start(SPEC)
+    monkeypatch.setattr(tla, "_run_one", lambda e, cfg, w, h: ran.append(cfg) or {"verdict": "ok", "states": 1, "depth": 1, "seconds": 0})
+    tla._change(check_id, lambda now: {"results": {"cfg/a.cfg": {"verdict": "ok"}}})
+    tla.execute(check_id)
+    assert ran == ["cfg/b.cfg"]
+
+
+def test_a_stopped_check_leaves_the_queue_and_keeps_its_verdicts(lab_files):
+    check_id = tla.start(SPEC)
+    assert tla.stop(check_id)["state"] == "stopped" and tla.queue_name(check_id) not in queued()
+    with pytest.raises(ValueError, match="does not run"):
+        tla.stop(check_id)
+
+
+def test_check_ids_are_digits_only(lab_files):
+    for bad in ("../x", "", "1/2"):
+        with pytest.raises(LookupError):
+            tla.check(bad)
+
+
+def test_tlc_runs_in_the_lab_share_with_the_spec_mounted(lab_files, monkeypatch):
+    monkeypatch.setattr(tla.shutil, "which", lambda name: "/usr/bin/docker")
+    monkeypatch.setattr(tla, "_image", lambda: None)
+    monkeypatch.setattr(tla, "jar", lambda: tla.Path("/cache/tla2tools.jar"))
+    import lab.simulate as simulate
+    monkeypatch.setattr(simulate, "_lab_cpus", lambda n: ["--cpuset-cpus", "0-3", "--cpus", str(n)])
+    check_id = tla.start(SPEC)
+    args, name = tla.command(check_id, "cfg/a.cfg", "MC", 4, 4096)
+    assert name == f"obgp-lab-tla-{check_id}" and "--label" in args and "obgp-lab" in args
+    assert args[args.index("--memory") + 1] == "6144m" and "-Xmx4096m" in args and args[args.index("-workers") + 1] == "4"
+    assert ["nice", "-n", "19"] == args[args.index("nice"):args.index("nice") + 3]
+    assert args[args.index("--network") + 1] == "none" and f"{tla.folder() / check_id / 'meta'}:/meta" in args
+
+
+def test_a_waiting_check_shows_in_the_dock_and_is_cancelled_there(client, lab_files):
+    check_id = tla.start(SPEC)
+    page = client.get("/partials/dock").text
+    assert "Model check" in page and f'/queue/cancel?name=tla%3A{check_id}"' in page
+    client.post("/queue/cancel", params={"name": f"tla:{check_id}"}, follow_redirects=False)
+    assert tla.check(check_id)["state"] == "stopped" and tla.queue_name(check_id) not in queued()
+
+
+def test_a_stopped_check_resumes_with_the_configurations_left_and_more_hours_for_those_out_of_time(lab_files):
+    check_id = tla.start(SPEC)
+    tla.stop(check_id)
+    tla._change(check_id, lambda now: {"results": {"cfg/a.cfg": {"verdict": "time"}}})
+    assert tla.resume(check_id)["left"] == 1  # a keeps its verdict
+    tla.stop(check_id)
+    out = tla.resume(check_id, hours=8)
+    entry = tla.check(check_id)
+    assert out["left"] == 2 and tla.queue_name(check_id) in queued()
+    assert tla.hours_of(entry, "cfg/a.cfg") == 8 and tla.hours_of(entry, "cfg/b.cfg") == 4  # more hours only for those out of time
+    with pytest.raises(ValueError, match="runs or waits"):
+        tla.delete(check_id)
+    tla.stop(check_id)
+    assert tla.delete(check_id)["deleted"] and tla.checks() == []
+
+
+def test_a_check_page_shows_verdicts_output_and_files(client, lab_files):
+    check_id = tla.start(SPEC)
+    tla.stop(check_id)
+    tla._change(check_id, lambda now: {"results": {"cfg/a.cfg": {"verdict": "failed", "error": "Error: Invariant X is violated.", "states": 77, "depth": 3, "seconds": 2}}})
+    out = tla.folder() / check_id / "out"
+    out.mkdir()
+    (out / "a.log").write_text("Error: Invariant X is violated.\nState 1: ...\n")
+    page = client.get(f"/model-checks/{check_id}").text
+    assert "unexpected" in page and "77" in page and "Resume" in page and "cfg/b.cfg" in page
+    assert "State 1" in client.get(f"/model-checks/{check_id}/log", params={"config": "cfg/a.cfg"}).text
+    assert "State 1" in client.get(f"/model-checks/{check_id}/config", params={"name": "cfg/a.cfg"}).text
+    assert "MODULE MC" in client.get(f"/model-checks/{check_id}/file", params={"name": "MC.tla"}).text
+    assert client.get(f"/model-checks/{check_id}/file", params={"name": "../x"}).status_code == 404
+    assert f"/model-checks/{check_id}" in client.get("/simulation", params={"tab": "checks"}).text
+    client.post(f"/model-checks/{check_id}/resume", data={"hours": "0"})
+    assert tla.check(check_id)["state"] == "queued"
+
+
+def test_tlc_in_its_container_counts_as_the_lab(lab_files, monkeypatch):
+    monkeypatch.setattr(tla.shutil, "which", lambda name: "/usr/bin/docker")
+    monkeypatch.setattr(tla, "_image", lambda: None)
+    monkeypatch.setattr(tla, "jar", lambda: tla.Path("/cache/tla2tools.jar"))
+    import lab.simulate as simulate
+    monkeypatch.setattr(simulate, "_lab_cpus", lambda n: [])
+    args, _ = tla.command(tla.start(SPEC), "cfg/a.cfg", "MC", 1, 2048)
+    assert f"{tla.host.MARK}=1" in args
+
+
+def test_the_estimate_takes_times_of_the_same_topology_and_tlc_progress(lab_files, monkeypatch):
+    files = {**SPEC, "cfg/t-none-one.cfg": "x", "cfg/t-none-pn.cfg": "x", "cfg/u-none-one.cfg": "x"}
+    check_id = tla.start(files, configs=["cfg/t-none-one.cfg", "cfg/t-none-pn.cfg", "cfg/u-none-one.cfg"], hours=1)
+    monkeypatch.setattr(tla.time, "time", lambda: 1000.0)
+    tla._update(check_id, state="running", began="1970-01-01T00:15:00+00:00", current="cfg/t-none-pn.cfg", current_began=990.0,
+                results={"cfg/t-none-one.cfg": {"verdict": "ok", "seconds": 30}})
+    out = tla.folder() / check_id / "out"
+    out.mkdir()
+    (out / "t-none-pn.log").write_text(CUT)
+    e = tla.estimate(tla._read(check_id))
+    assert e["left_s"] == 20 and e["unknown"] == 1 and e["elapsed_s"] == 100
+    assert e["states"] == 451436 and e["queue"] == 105170 and e["at_most_s"] == 3600 + 3590
+
+
+def test_expected_violations_are_told_from_unexpected_ones():
+    files = {"cfg/a.cfg": "SPECIFICATION Spec\n\\* expect: ReachAtRest violated\n", "cfg/b.cfg": "SPECIFICATION Spec\n"}
+    expect = tla.expectations(files, ["cfg/a.cfg", "cfg/b.cfg"])
+    assert expect == {"cfg/a.cfg": "ReachAtRest"}
+    violated = {"verdict": "failed", "error": "Error: Invariant ReachAtRest is violated."}
+    assert tla.outcome(violated, "ReachAtRest") == "expected" and tla.outcome(violated, None) == "unexpected"
+    assert tla.outcome({"verdict": "failed", "error": "Error: Invariant Other is violated."}, "ReachAtRest") == "unexpected"
+    assert tla.outcome({"verdict": "ok"}, "ReachAtRest") == "unexpected" and tla.outcome({"verdict": "ok"}, None) == "holds"
+    assert tla.outcome({"verdict": "time"}, None) == "time" and tla.outcome(None, None) is None
+
+
+def test_a_check_is_started_from_an_upload_of_a_zip_or_files(client, lab_files):
+    import io
+    import zipfile
+
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        for name, text in SPEC.items():
+            z.writestr(f"tla/{name}", text)
+        z.writestr("tla/notes.txt", "skipped")
+    r = client.post("/model-checks", data={"spec": "MC", "hours": "2"}, files={"files": ("spec.zip", buf.getvalue())}, follow_redirects=False)
+    check_id = r.headers["location"].rsplit("/", 1)[-1]
+    entry = tla.check(check_id)
+    assert entry["configs"] == ["cfg/a.cfg", "cfg/b.cfg"] and entry["hours"] == 2 and tla.queue_name(check_id) in queued()
+    r = client.post("/model-checks", data={"spec": "MC", "hours": "1"}, files=[("files", ("MC.tla", SPEC["MC.tla"])), ("files", ("a.cfg", "x"))],
+                    follow_redirects=False)
+    assert tla.check(r.headers["location"].rsplit("/", 1)[-1])["configs"] == ["cfg/a.cfg"]
+    r = client.post("/model-checks", data={"spec": "MC"}, files={"files": ("x.zip", b"not a zip")}, follow_redirects=False)
+    assert "error=" in r.headers["location"]
+
+
+def test_a_check_stopped_or_paused_meanwhile_records_no_verdict_and_its_worker_ends_cleanly(lab_files, monkeypatch):
+    monkeypatch.setattr(tla, "resources", lambda: (1, 2048))
+    check_id = tla.start(SPEC)
+
+    def one(entry, cfg, workers, heap):
+        tla.requeue(check_id)  # a pause while TLC runs
+        return {"verdict": "failed", "error": "TLC ended without a verdict"}
+    monkeypatch.setattr(tla, "_run_one", one)
+    entry = tla.execute(check_id)
+    assert entry["state"] == "queued" and entry["results"] == {} and tla.queue_name(check_id) in queued()
+    from lab import cli
+    monkeypatch.setattr(cli.notify, "check_ended", lambda e: None)
+    monkeypatch.setattr(tla, "execute", lambda i: {**entry, "state": "queued"})
+    assert cli.cmd_tla(type("A", (), {"action": "resume", "target": check_id})()) == 0  # not a failure of the worker
+
+
+def test_tlc_that_ends_without_a_verdict_and_a_code_fails_the_check_and_runs_again_on_resume(lab_files, monkeypatch):
+    monkeypatch.setattr(tla, "resources", lambda: (1, 2048))
+    check_id = tla.start(SPEC)
+    monkeypatch.setattr(tla, "command", lambda *a: (["sh", "-c", "exit 125"], None))
+    entry = tla.execute(check_id)
+    assert entry["state"] == "failed" and "code 125" in entry["error"] and entry["results"] == {}
+    assert tla.resume(check_id)["left"] == 2
+
+
+def test_names_and_zips_are_taken_with_care(lab_files):
+    import io
+    import zipfile
+    with pytest.raises(ValueError, match="Names"):
+        tla.validate({**SPEC, "-h.tla": ""}, "MC", [])
+    with pytest.raises(ValueError, match="same name"):
+        tla.validate({**SPEC, "a.cfg": ""}, "MC", [])
+
+    def packed(names):
+        data = io.BytesIO()
+        with zipfile.ZipFile(data, "w") as z:
+            for n in names:
+                z.writestr(n, "x")
+        return data.getvalue()
+    assert sorted(tla.from_zip(packed(["specA/MC.tla", "specA/cfg/a.cfg", "__MACOSX/specA/._MC.tla", "specA/._x.tla"]))) == ["MC.tla", "cfg/a.cfg"]
+    assert sorted(tla.from_zip(packed(["specA/MC.tla", "specB/MC.tla"]))) == []  # two folders: nothing at the top
+    assert sorted(tla.from_zip(packed(["MC.tla", "cfg/a.cfg", "docs/x.tla"]))) == ["MC.tla", "cfg/a.cfg"]
+
+
+def test_a_counterexample_tells_a_loop_and_a_single_variable():
+    text = "1: <Initial predicate>\nx = 0\n\n2: <Next line 3, col 1 to line 3, col 9 of module M>\nx = 1\n\n3: Back to state 1\n"
+    assert [s["title"] for s in tla.trace(text)] == ["1: Initial predicate", "2: Next", "3: back to state 1"]
+    assert tla.trace(text)[1]["vars"] == [("x", "1")]
+    assert tla.outcome({"verdict": "failed", "error": "Temporal properties were violated."}, "Temporal") == "expected"
+
+
+def test_a_check_runs_again_as_a_new_check_of_the_same_files(client, lab_files):
+    check_id = tla.start({**SPEC, "cfg/b.cfg": "SPECIFICATION Spec\n\\* expect: Inv violated\n"}, hours=2)
+    tla.stop(check_id)
+    page = client.post(f"/model-checks/{check_id}/rerun", follow_redirects=False)
+    new = page.headers["location"].rsplit("/", 1)[-1]
+    entry = tla.check(new)
+    assert new != check_id and entry["state"] == "queued" and entry["hours"] == 2 and entry["expect"] == {"cfg/b.cfg": "Inv"}
+    assert tla.check(check_id)["state"] == "stopped" and tla.files(new) == tla.files(check_id)
+
+
+def test_model_checks_have_a_page_of_their_own(client, lab_files):
+    check_id = tla.start(SPEC)
+    page = client.get("/model-checks").text
+    assert f"/model-checks/{check_id}" in page and 'href="/model-checks" class="nav-link" aria-current="page" data-tip="Model checks with TLC">Model' in page
+    assert client.get("/simulation?tab=checks", follow_redirects=False).headers["location"] == "/model-checks"
+
+
+def test_a_configuration_reads_one_item_a_line_and_files_open_in_the_lab(client, lab_files):
+    cfg = "SPECIFICATION Spec\nCONSTANTS Routers={1,2} Links<-x_Links\nINVARIANTS A B\n"
+    assert tla.readable(cfg) == "SPECIFICATION Spec\nCONSTANTS\n  Routers={1,2}\n  Links<-x_Links\nINVARIANTS\n  A\n  B"
+    check_id = tla.start({**SPEC, "cfg/a.cfg": cfg})
+    page = client.get(f"/model-checks/{check_id}/config", params={"name": "cfg/a.cfg"}).text
+    assert "  Links&lt;-x_Links" in page and 'data-folded="output"' in page
+    assert "Download" in client.get(f"/model-checks/{check_id}/file", params={"name": "MC.tla"}).text
+    assert client.get(f"/model-checks/{check_id}/file", params={"name": "MC.tla", "raw": 1}).text == SPEC["MC.tla"]
+
+
+def test_a_request_without_a_field_gets_a_page_of_the_lab(client):
+    page = client.post("/queue/cancel", headers={"accept": "text/html"}, follow_redirects=False)
+    assert page.status_code == 422 and "<html" in page.text and "lacks or has a wrong name" in page.text
+    assert client.post("/queue/cancel").json()["detail"][0]["loc"][-1] == "name"  # scripts keep the plain answer

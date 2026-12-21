@@ -28,7 +28,7 @@
 {%- endmacro %}
 {# Run a waiting one next: before the running result, which ends its run and goes on after, or first after a running search. #}
 {% macro run_next(d, first) -%}
-{% set label = "the simulator search" if d.search else ("the simulator's answer for " ~ d.again) if d.again else d.name %}
+{% set label = "the simulator search" if d.search else "the model check" if d.check else ("the simulator's answer for " ~ d.again) if d.again else d.name %}
 {% if not handing_over and (active or not first) %}<form method="post" action="/queue/next"><input type="hidden" name="name" value="{{ d.name }}"><button class="btn btn-icon" data-tip="{{ ('Run next: ' ~ active.name ~ ' ends its run and goes on after') if active else 'Run next' }}" data-tip-align="end" aria-label="Run {{ label }} next">{{ icon("play") }}</button></form>{% endif %}
 {%- endmacro %}
 {% macro toggle(name) -%}
@@ -48,7 +48,7 @@
   </div>
 </div>
 {% endif %}
-{% if active or searching or answering or queue %}
+{% if active or searching or answering or checking or queue %}
 <div class="dock-bar">
   <div class="mx-auto flex h-12 max-w-6xl items-center gap-3 px-4 text-sm">
     {% if active %}
@@ -74,6 +74,16 @@
     </div>
     {% if searching.left_s is not none %}<span class="muted shrink-0 tabular-nums">{{ searching.left_s | duration }} left</span>{% endif %}
     {% if searching.deaths %}<span class="hidden shrink-0 text-rose-800 sm:inline dark:text-rose-300" data-tip="{{ searching.died or 'Its worker ended' }}. A search fails once its worker ends {{ deaths_max | default(2) }} times.">Began again</span>{% endif %}
+    {% elif checking %}
+    {# A model check with TLC: no cluster needed. #}
+    <span class="size-2 shrink-0 animate-pulse rounded-full bg-sky-500" role="img" aria-label="Running"></span>
+    <a href="/model-checks/{{ checking.id }}" class="min-w-0 truncate font-medium hover:underline" data-tip="TLC checks {{ checking.spec }}.tla, {{ checking.current or 'starting' }}">Model check</a>
+    <span class="muted hidden shrink-0 tabular-nums sm:inline">{{ checking.done }}/{{ checking.total }}</span>
+    <div class="hidden h-1.5 w-32 shrink-0 overflow-hidden rounded-full bg-slate-200 md:block dark:bg-slate-800">
+      <div class="h-full rounded-full bg-uoft-700 dark:bg-uoft-400" style="width: {{ (100 * checking.done / checking.total) if checking.total else 0 }}%"></div>
+    </div>
+    {% set e = checking.estimate %}
+    <span class="muted shrink-0 tabular-nums" data-tip="{{ 'From configurations that ended on the same topology' ~ (', ' ~ e.unknown ~ ' without such a time' if e.unknown else '') ~ '. At most ' ~ (e.at_most_s | duration) ~ ', as the hours per configuration allow' ~ (('. Now ' ~ '{:,}'.format(e.states) ~ ' states, ' ~ '{:,}'.format(e.queue) ~ ' open') if e.states is not none else '') }}">{% if e.unknown %}at most {{ e.at_most_s | duration }}{% else %}{{ e.left_s | duration }} left{% endif %}</span>
     {% elif answering %}
     {# The simulator's new answer for a result: no cluster needed. #}
     {% set share = (answering.done / answering.total) if answering.total else 0 %}
@@ -113,20 +123,23 @@
       <span class="muted px-2 text-xs whitespace-nowrap" data-tip="{{ active.name }} ends its current phase, then stops" data-tip-align="end">Stopping…</span>
       {% elif handing_over and active %}
       <span class="muted px-2 text-xs whitespace-nowrap" data-tip="{{ active.name }} ends its run, then {{ handing_over }} runs and it goes on after" data-tip-align="end">Switching…</span>
-      {% elif paused and (active or searching) %}
-      <span class="muted px-2 text-xs whitespace-nowrap" data-tip="The running result ends its phase, then the queue waits" data-tip-align="end">Pausing…</span>
+      {% elif paused and (active or searching or checking) %}
+      <span class="muted px-2 text-xs whitespace-nowrap" data-tip="{{ 'The model check stops now, its configuration runs again on resume' if checking and not active else 'The running result ends its phase, then the queue waits' }}" data-tip-align="end">Pausing…</span>
       {% elif paused and not cluster_off %}
       <form method="post" action="/queue/resume">
         <button class="btn" data-tip="Go on in the same order" data-tip-align="end">{{ icon("play") }}<span class="hidden sm:inline">Resume</span></button>
       </form>
       {% endif %}
       {# Pause and cancel in one menu, above the bar. #}
-      {% if active or searching or answering or queue %}
+      {% if active or searching or answering or checking or queue %}
       <details class="relative" data-dock-menu>
         <summary class="btn cursor-pointer list-none [&::-webkit-details-marker]:hidden" aria-label="Stop">{{ icon("stop") }}<span class="hidden sm:inline">Stop</span>{{ icon("chevron-down") }}</summary>
         <div class="menu-panel sm:right-0 sm:left-auto sm:bottom-full sm:mt-0 sm:mb-2 sm:w-60 sm:p-1.5">
-          {% if (active or searching) and not paused %}
-          <form method="post" action="/queue/pause"><button class="dock-menu-item" data-tip="It ends its phase and stays first. Nothing new starts" data-tip-align="end">{{ icon("pause") }}Pause the queue</button></form>
+          {% if (active or searching or checking) and not paused %}
+          <form method="post" action="/queue/pause"><button class="dock-menu-item" data-tip="{{ 'The model check stops now and stays first. Its configuration runs again from the start on resume' if checking and not active else 'It ends its phase and stays first. Nothing new starts' }}" data-tip-align="end">{{ icon("pause") }}Pause the queue</button></form>
+          {% endif %}
+          {% if checking and not active and not searching %}
+          <form method="post" action="/queue/cancel?name=tla%3A{{ checking.id }}"><button class="dock-menu-item text-rose-700 dark:text-rose-300" aria-label="Cancel" data-confirm="Stop the model check?" data-confirm-text="The verdicts it has stay.">{{ icon("close") }}Cancel the running one</button></form>
           {% endif %}
           {% if searching and not active %}
           <form method="post" action="/simulation/{{ searching.id }}/stop"><button class="dock-menu-item text-rose-700 dark:text-rose-300" aria-label="Cancel" data-confirm="Cancel the simulator search?" data-confirm-text="Its progress is lost.">{{ icon("close") }}Cancel the running one</button></form>
@@ -161,6 +174,14 @@
         <span class="muted text-xs">running</span>
       </div>
     </section>
+    {% elif checking %}
+    <section class="dock-job">
+      <div class="dock-job-head">
+        <span class="-ml-1 flex w-5 shrink-0 justify-center"><span class="size-1.5 rounded-full bg-sky-500"></span></span>
+        <a href="/model-checks/{{ checking.id }}" class="min-w-0 flex-1 truncate font-medium hover:underline">Model check of {{ checking.spec }}.tla, {{ checking.done }} of {{ checking.total }} configurations</a>
+        <form method="post" action="/queue/cancel?name=tla%3A{{ checking.id }}"><button class="btn btn-icon btn-quiet-danger" data-tip="Cancel" data-tip-align="end" aria-label="Cancel" data-confirm="Stop the model check?" data-confirm-text="The verdicts it has stay.">{{ icon("close") }}</button></form>
+      </div>
+    </section>
     {% endif %}
     {% if queue %}
     <p class="muted px-4 pt-2 pb-1 text-xs">Waiting, {{ queue | length }}</p>
@@ -168,7 +189,7 @@
       {% for d in queue %}
       <li class="dock-job" data-job="{{ d.name }}" data-name="{{ d.name }}">
         <div class="dock-job-head">
-          <button type="button" class="drag-handle" aria-label="Move {{ 'the simulator search' if d.search else ('the simulator answer for ' ~ d.again) if d.again else d.name }}" data-tip="Drag to reorder, or press ↑ ↓">{{ icon("grip") }}</button>
+          <button type="button" class="drag-handle" aria-label="Move {{ 'the simulator search' if d.search else 'the model check' if d.check else ('the simulator answer for ' ~ d.again) if d.again else d.name }}" data-tip="Drag to reorder, or press ↑ ↓">{{ icon("grip") }}</button>
           {% if d.again %}
           <a href="/results/{{ d.again }}" class="min-w-0 flex-1 truncate hover:underline" data-tip="The simulator answers it again"><span class="font-medium">Simulator</span> <span class="font-mono">{{ d.again }}</span></a>
           {{ run_next(d, loop.first) }}
@@ -179,6 +200,13 @@
           <a href="/simulation?search={{ d.search }}" class="min-w-0 flex-1 truncate font-medium hover:underline">Simulator search</a>
           {{ run_next(d, loop.first) }}
           <form method="post" action="/simulation/{{ d.search }}/stop"><button class="btn btn-icon btn-quiet-danger" data-tip="Cancel" data-tip-align="end" aria-label="Cancel" data-confirm="Cancel the simulator search?" data-confirm-text="It leaves the queue.">{{ icon("close") }}</button></form>
+        </div>
+      </li>
+      {% elif d.check %}
+          <a href="/model-checks/{{ d.check }}" class="min-w-0 flex-1 truncate font-medium hover:underline">{{ d.label }}</a>
+          <span class="muted text-xs">queued</span>
+          {{ run_next(d, loop.first) }}
+          <form method="post" action="/queue/cancel?name={{ d.name | urlencode }}"><button class="btn btn-icon btn-quiet-danger" data-tip="Cancel" data-tip-align="end" aria-label="Cancel" data-confirm="Cancel the model check?" data-confirm-text="It leaves the queue.">{{ icon("close") }}</button></form>
         </div>
       </li>
       {% else %}

@@ -1,0 +1,632 @@
+"""Model checks with TLC: a TLA+ specification and its configurations, given by
+an agent over MCP, checked in the lab's queue one configuration after another,
+at the lowest priority on the CPUs the lab may use. The lab holds no
+specification of its own: what a check gets stays in the settings of this host,
+beside the searches, and goes into no result, archive or release."""
+
+import contextlib
+import fcntl
+import hashlib
+import json
+import os
+import re
+import shutil
+import signal
+import subprocess
+import threading
+import time
+import urllib.request
+from datetime import UTC, datetime
+from pathlib import Path
+
+from . import config, host, simulation
+from .config import write_atomic
+from .results import queue_file, queued
+
+TLC_VERSION = "1.7.4"
+TLC_URL = f"https://github.com/tlaplus/tlaplus/releases/download/v{TLC_VERSION}/tla2tools.jar"
+TLC_SHA256 = "936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88"
+JAVA_IMAGE = "eclipse-temurin:21-jre"
+LAB_JAVA_IMAGE = "obgp-lab/java:21"  # the lab's own name for it: uninstall removes this name, never the shared one
+
+NAME = re.compile(r"^(cfg/)?[A-Za-z0-9_][A-Za-z0-9_-]{0,63}\.(tla|cfg)$")  # never a leading -: TLC would read an option
+MAX_BYTES = 2_000_000  # all files of a check together
+MAX_FILES = 400
+HOURS = 4.0            # per configuration, by default
+MAX_HOURS = 48.0
+HEAP_MAX_MB = 65536
+
+_lock = threading.Lock()
+_entry_lock = threading.Lock()
+
+
+def folder() -> Path:
+    return config.SETTINGS / "tla" / "checks"
+
+
+def container_name(check_id: str) -> str:
+    return f"obgp-lab-tla-{check_id}"
+
+
+def out_path(check_id: str, cfg: str) -> Path:
+    """TLC's output for one configuration."""
+    return _dir(check_id) / "out" / (cfg.removeprefix("cfg/").removesuffix(".cfg") + ".log")
+
+
+def worker_log(check_id: str) -> Path:
+    """What the worker that runs a check wrote, errors of the lab included."""
+    _dir(check_id)
+    return folder() / f"{check_id}.log"
+
+
+def _dir(check_id: str) -> Path:
+    if not (check_id.isascii() and check_id.isdigit()):
+        raise LookupError(f"No model check {check_id}.")
+    return folder() / check_id
+
+
+def queue_name(check_id: str) -> str:
+    """The name of a check in the lab's queue, beside the results and searches."""
+    return f"tla:{check_id}"
+
+
+@contextlib.contextmanager
+def _exclusive():
+    folder().mkdir(parents=True, exist_ok=True)
+    with _lock, open(folder() / ".lock", "w") as f:
+        fcntl.flock(f, fcntl.LOCK_EX)
+        yield
+
+
+def _read(check_id: str) -> dict:
+    try:
+        return json.loads((_dir(check_id) / "check.json").read_text())
+    except (OSError, ValueError):
+        raise LookupError(f"No model check {check_id}.") from None
+
+
+def _change(check_id: str, how) -> dict:
+    """Changes an entry under a lock, how returns the changes or None for none."""
+    with _entry_lock, open(folder() / ".entries.lock", "w") as f:
+        fcntl.flock(f, fcntl.LOCK_EX)
+        entry = _read(check_id)
+        if changes := how(entry):
+            entry = {**entry, **changes}
+            write_atomic(_dir(check_id) / "check.json", json.dumps(entry, indent=1))
+        return entry
+
+
+def _update(check_id: str, **changes) -> dict:
+    return _change(check_id, lambda _: changes)
+
+
+def validate(files: dict[str, str], spec: str, configs: list[str]) -> list[str]:
+    """The configurations a check runs, or ValueError: names as NAME allows, the
+    specification and every configuration among the files, within the limits."""
+    if not files:
+        raise ValueError("A check needs files: a specification and its configurations.")
+    if len(files) > MAX_FILES:
+        raise ValueError(f"At most {MAX_FILES} files.")
+    if bad := sorted(n for n in files if not NAME.match(n)):
+        raise ValueError(f"Names are letters, digits, - and _, ending in .tla or .cfg, configurations also under cfg/: {', '.join(bad[:5])}.")
+    if sum(len(t.encode()) for t in files.values()) > MAX_BYTES:
+        raise ValueError(f"The files are larger than {MAX_BYTES // 1_000_000} MB together.")
+    if f"{spec}.tla" not in files:
+        raise ValueError(f"The specification {spec}.tla is not among the files.")
+    configs = configs or sorted(n for n in files if n.endswith(".cfg"))
+    if not configs:
+        raise ValueError("No configuration among the files.")
+    if missing := [c for c in configs if c not in files or not c.endswith(".cfg")]:
+        raise ValueError(f"No configuration {', '.join(missing[:5])} among the files.")
+    stems = [c.removeprefix("cfg/") for c in configs]
+    if twice := sorted({c for c in configs if stems.count(c.removeprefix("cfg/")) > 1}):
+        raise ValueError(f"Configurations with the same name in and outside cfg/: {', '.join(twice[:5])}.")
+    return configs
+
+
+EXPECT = re.compile(r"^\\\*\s*expect:\s*(\w+)\s+violated\s*$", re.M)
+TEMPORAL = "Temporal"  # \* expect: Temporal violated: TLC names no temporal property it finds violated
+
+
+def expectations(files: dict[str, str], configs: list[str]) -> dict[str, str]:
+    """The violation each configuration expects, from a comment line such as \\* expect: Inv violated."""
+    return {c: m[1] for c in configs if (m := EXPECT.search(files.get(c, "")))}
+
+
+def outcome(result: dict | None, expected: str | None) -> str | None:
+    """holds, expected (the violation the configuration expects), unexpected (another violation, an error, or no
+    violation where one was expected), time, or None without a verdict."""
+    if not result or not result.get("verdict"):
+        return None
+    if result["verdict"] == "time":
+        return "time"
+    if result["verdict"] == "ok":
+        return "unexpected" if expected else "holds"
+    error = result.get("error") or ""
+    if expected == TEMPORAL:
+        return "expected" if error.startswith("Temporal properties were violated") else "unexpected"
+    return "expected" if expected and re.search(rf"\b{re.escape(expected)}\b is violated", error) else "unexpected"
+
+
+def from_zip(data: bytes) -> dict[str, str]:
+    """The .tla and .cfg files of a ZIP, a common top folder left out. Other files are skipped."""
+    import io
+    import zipfile
+
+    try:
+        archive = zipfile.ZipFile(io.BytesIO(data))
+    except zipfile.BadZipFile:
+        raise ValueError("The upload is not a ZIP.") from None
+    names = [i.filename for i in archive.infolist() if not i.is_dir() and i.filename.endswith((".tla", ".cfg"))
+             and not i.filename.startswith("__MACOSX/") and not i.filename.rsplit("/", 1)[-1].startswith("._")]
+    tops = {n.split("/", 1)[0] for n in names}
+    top = f"{tops.pop()}/" if len(tops) == 1 and all("/" in n for n in names) else ""
+    keep = {n: n.removeprefix(top) for n in names if NAME.match(n.removeprefix(top))}  # files in other folders are skipped
+    if sum(i.file_size for i in archive.infolist() if i.filename in keep) > MAX_BYTES:
+        raise ValueError(f"The files are larger than {MAX_BYTES // 1_000_000} MB together.")
+    try:
+        return {name: archive.read(n).decode("utf-8", errors="replace") for n, name in keep.items()}
+    except (zipfile.BadZipFile, RuntimeError, NotImplementedError, EOFError, OSError) as e:
+        raise ValueError(f"The ZIP cannot be read: {e}") from None
+
+
+def start(files: dict[str, str], spec: str = "MC", configs: list[str] | None = None, hours: float = HOURS,
+          by: str | None = None) -> str:
+    """Keeps the files and queues the check: it runs when nothing runs before it,
+    as a search of the simulator does."""
+    configs = validate(files, spec, configs or [])
+    if not 0 < hours <= MAX_HOURS:
+        raise ValueError(f"Hours per configuration are more than 0 and at most {MAX_HOURS:g}.")
+    with _exclusive():
+        now = datetime.now(UTC)
+        check_id = now.strftime("%Y%m%d%H%M%S%f")
+        d = _dir(check_id)
+        for name, text in files.items():
+            (d / "spec" / name).parent.mkdir(parents=True, exist_ok=True)
+            (d / "spec" / name).write_text(text)
+        entry = {"id": check_id, "started": now.isoformat(timespec="seconds"), "by": by, "spec": spec,
+                 "configs": configs, "hours": hours, "state": "queued", "results": {}, "expect": expectations(files, configs),
+                 "fingerprint": hashlib.sha256(json.dumps(files, sort_keys=True).encode()).hexdigest()[:16]}
+        write_atomic(d / "check.json", json.dumps(entry, indent=1))
+        queue_file().parent.mkdir(parents=True, exist_ok=True)
+        write_atomic(queue_file(), json.dumps(queued() + [queue_name(check_id)]))
+    return check_id
+
+
+def _alive(entry: dict) -> dict:
+    """A check runs while the process that runs it does, else it is queued again
+    while in the queue, at most simulation.DEATHS times, as a search."""
+    if entry.get("state") != "running" or simulation.same_process(entry.get("pid"), entry.get("born")):
+        return entry
+    _kill(entry)
+    waiting = queue_name(entry["id"]) in queued()
+
+    def how(now: dict) -> dict | None:
+        if now.get("state") != "running":
+            return None
+        deaths = now.get("deaths", 0) + 1
+        again = waiting and deaths < simulation.DEATHS
+        why = "the process that ran it stopped"
+        return {"deaths": deaths, "died": why, "group": None,
+                **({"state": "queued"} if again else {"state": "failed", "error": why})}
+    return _change(entry["id"], how)
+
+
+def checks() -> list[dict]:
+    """Every check, the newest first, without its files."""
+    out = []
+    if folder().is_dir():
+        for d in sorted(folder().iterdir(), reverse=True):
+            if d.is_dir() and d.name.isdigit():
+                with contextlib.suppress(LookupError):
+                    out.append({**_alive(_read(d.name)), "archived": (d / MANIFEST).exists()})
+    return out
+
+
+def check(check_id: str) -> dict:
+    return {**_alive(_read(check_id)), "archived": manifest_path(check_id).exists()}
+
+
+def running() -> dict | None:
+    return next((c for c in checks() if c["state"] == "running"), None)
+
+
+def requeue(check_id: str) -> dict:
+    """A running check a pause stops: queued again, from its first configuration without a verdict."""
+    return _update(check_id, state="queued", group=None, current=None)
+
+
+def _kill(entry: dict) -> None:
+    if shutil.which("docker"):  # by its fixed name: also a container started after the entry was read
+        subprocess.run(["docker", "rm", "-f", container_name(entry["id"])], capture_output=True, timeout=60)
+    simulation.kill_group(entry.get("group"), entry.get("group_born"))
+
+
+def kill_running(entry: dict) -> None:
+    """Ends the worker of a check and its TLC: the worker first, so it records no verdict for the configuration it ran."""
+    if simulation.same_process(entry.get("pid"), entry.get("born")):
+        with contextlib.suppress(OSError):
+            os.kill(entry["pid"], signal.SIGTERM)
+    _kill(entry)
+
+
+def stop(check_id: str) -> dict:
+    """Stops a check, running or queued: it leaves the queue, the verdicts it has stay."""
+    entry = check(check_id)
+    if entry["state"] not in ("running", "queued"):
+        raise ValueError(f"Model check {check_id} does not run.")
+    with _exclusive():
+        write_atomic(queue_file(), json.dumps([n for n in queued() if n != queue_name(check_id)]))
+    entry = _update(check_id, state="stopped", finished=datetime.now(UTC).isoformat(timespec="seconds"), current=None, group=None)
+    kill_running(entry)
+    return {"check": check_id, "state": "stopped"}
+
+
+def resume(check_id: str, hours: float = 0) -> dict:
+    """Queues a stopped or failed check again: it goes on with the configurations without a verdict.
+    With hours, those that ran out of time run again with that many hours each."""
+    entry = check(check_id)
+    if entry["state"] in ("running", "queued"):
+        raise ValueError(f"Model check {check_id} runs or waits already.")
+    if manifest_path(check_id).exists():
+        raise ValueError(f"Model check {check_id} is archived. Unarchive it first, or run it again as a new check.")
+    if hours and not 0 < hours <= MAX_HOURS:
+        raise ValueError(f"Hours per configuration are more than 0 and at most {MAX_HOURS:g}.")
+    again = [c for c, r in entry.get("results", {}).items() if hours and r.get("verdict") == "time"]
+    results = {c: r for c, r in entry.get("results", {}).items() if c not in again}
+    if len(results) == len(entry["configs"]):
+        raise ValueError(f"Every configuration of model check {check_id} has a verdict. Give more hours to run those out of time again.")
+    more = {**(entry.get("more_hours") or {}), **dict.fromkeys(again, hours)}  # the others keep the hours the check got
+    with _exclusive():
+        entry = _update(check_id, state="queued", error=None, deaths=0, results=results, more_hours=more, finished=None)
+        write_atomic(queue_file(), json.dumps([n for n in queued() if n != queue_name(check_id)] + [queue_name(check_id)]))
+    return {"check": check_id, "state": "queued", "left": len(entry["configs"]) - len(results)}
+
+
+def rerun(check_id: str, hours: float = 0, by: str | None = None) -> str:
+    """A new check of the files a check got, all its configurations from the start, the expected violations read anew.
+    The check itself stays as it is."""
+    entry = check(check_id)
+    got = {name: file_text(check_id, name) for name in files(check_id)}
+    return start(got, entry["spec"], [c for c in entry["configs"] if c in got], hours or entry["hours"], by=by)
+
+
+def delete(check_id: str) -> dict:
+    """Deletes a check that ended, with its files and TLC's output."""
+    entry = check(check_id)
+    if entry["state"] in ("running", "queued"):
+        raise ValueError(f"Model check {check_id} runs or waits. Stop it first.")
+    if manifest_path(check_id).exists():
+        raise ValueError(f"Model check {check_id} is archived. Unarchive it first.")
+    shutil.rmtree(_dir(check_id))
+    worker_log(check_id).unlink(missing_ok=True)
+    return {"check": check_id, "deleted": True}
+
+
+# Archived, as results are, see archive.py: the check with its files and TLC's output, without TLC's states.
+
+MANIFEST, ZENODO = "manifest.json", "zenodo.json"
+
+
+def manifest_path(check_id: str) -> Path:
+    return _dir(check_id) / MANIFEST
+
+
+def zenodo_path(check_id: str) -> Path:
+    return _dir(check_id) / ZENODO
+
+
+def exists(check_id: str) -> bool:
+    return _dir(check_id).exists()
+
+
+def archived_files(check_id: str) -> dict[str, Path]:
+    d = _dir(check_id)
+    return {str(p.relative_to(d)): p for p in sorted(d.rglob("*"))
+            if p.is_file() and p.name not in (MANIFEST, ZENODO) and p.relative_to(d).parts[0] != "meta"}
+
+
+def archive_summary(check_id: str) -> dict:
+    """What a manifest tells of a check: what it checked and how the configurations ended. ValueError unless it is done."""
+    entry = check(check_id)
+    if entry["state"] != "done":
+        raise ValueError(f"Model check {check_id} is {entry['state']}: only a check that is done is archived.")
+    return {**{k: entry.get(k) for k in ("started", "finished", "spec", "hours", "fingerprint", "workers", "heap_mb")},
+            "configs": len(entry["configs"]), "tlc": TLC_VERSION, "ended": summary(entry)}
+
+
+def archive_title(check_id: str) -> tuple[str, str, list[str]]:
+    s = archive_summary(check_id)
+    ended = ", ".join(f"{n} {k}" for k, n in s["ended"].items() if n)
+    return (f"OBGP model check {check_id}", f"TLC {s['tlc']} on {s['spec']}.tla, {s['configs']} configurations: {ended}.",
+            ["BGP", "OBGP", "TLA+", "model checking"])
+
+
+def place_archived(check_id: str, folder_in: Path) -> None:
+    """A check fetched from Zenodo, put where the lab keeps checks."""
+    folder().mkdir(parents=True, exist_ok=True)
+    shutil.copytree(folder_in, _dir(check_id))
+
+
+def files(check_id: str) -> list[str]:
+    """The names of the files a check got."""
+    spec = _dir(check_id) / "spec"
+    return sorted(str(p.relative_to(spec)) for p in spec.rglob("*") if p.is_file() and NAME.match(str(p.relative_to(spec))))
+
+
+def file_text(check_id: str, name: str) -> str:
+    """One file a check got, as it got it."""
+    if name not in files(check_id):
+        raise LookupError(f"Model check {check_id} has no file {name}.")
+    return (_dir(check_id) / "spec" / name).read_text()
+
+
+def log(check_id: str, cfg: str = "", lines: int = 80) -> str:
+    """The end of TLC's output for one configuration, without one the end of the worker's log."""
+    entry = check(check_id)
+    if cfg and cfg not in entry["configs"]:
+        raise LookupError(f"Model check {check_id} has no configuration {cfg}.")
+    path = out_path(check_id, cfg) if cfg else worker_log(check_id)
+    if not path.exists():
+        return ""
+    return "\n".join(path.read_text(errors="replace").splitlines()[-max(1, min(lines, 2000)):])
+
+
+# Running TLC
+
+def parse(text: str, timed_out: bool = False) -> dict:
+    """The verdict of TLC's output: ok when it searched every state without a
+    violation, failed with the first error, time when it ran out of time, with
+    the states it found and the depth of the search."""
+    states = [int(s.replace(",", "")) for s in re.findall(r"([\d,]+) distinct states found", text)]
+    depth = re.search(r"depth of the complete state graph search is (\d+)", text)
+    out = {"states": states[-1] if states else None, "depth": int(depth[1]) if depth else None}
+    error = re.search(r"^(Error: .*(?:is violated|violated).*|Temporal properties were violated.*|Error: .*)$", text, re.M)
+    if "Model checking completed. No error has been found." in text and not error:
+        return {**out, "verdict": "ok"}
+    if timed_out:
+        return {**out, "verdict": "time"}
+    if error or "Parse Error" in text or "Semantic errors" in text:
+        return {**out, "verdict": "failed", "error": (error[0] if error else "the specification does not parse")[:300]}
+    return {**out, "verdict": "failed", "error": "TLC ended without a verdict"}
+
+
+def jar() -> Path:
+    """TLC, fetched once into the lab's cache and checked by its digest."""
+    path = Path.home() / "obgp-lab" / "cache" / "tla" / f"tla2tools-{TLC_VERSION}.jar"
+    if path.exists() and hashlib.sha256(path.read_bytes()).hexdigest() == TLC_SHA256:
+        return path
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with urllib.request.urlopen(TLC_URL, timeout=300) as r:  # noqa: S310  a fixed https address
+        data = r.read()
+    if hashlib.sha256(data).hexdigest() != TLC_SHA256:
+        raise RuntimeError("TLC did not match its digest")
+    part = path.with_suffix(".part")
+    part.write_bytes(data)
+    part.replace(path)
+    return path
+
+
+def _image() -> None:
+    """Tags the Java image under the lab's own name, pulled if missing, recorded for uninstall."""
+    def present(image: str) -> bool:
+        return subprocess.run(["docker", "image", "inspect", image], capture_output=True, timeout=120).returncode == 0
+
+    if present(LAB_JAVA_IMAGE):
+        return
+    pulled = not present(JAVA_IMAGE)
+    if pulled:
+        subprocess.run(["docker", "pull", "-q", JAVA_IMAGE], check=True, capture_output=True, timeout=1800)
+    subprocess.run(["docker", "tag", JAVA_IMAGE, LAB_JAVA_IMAGE], check=True, capture_output=True, timeout=120)
+    from .uninstall import record
+    record(Path.home() / "obgp-lab", f"docker-image {LAB_JAVA_IMAGE}")
+    if pulled:
+        subprocess.run(["docker", "image", "rm", JAVA_IMAGE], capture_output=True, timeout=120)
+
+
+def resources() -> tuple[int, int]:
+    """TLC's workers, as a search of the simulator gets them, and its heap: a quarter
+    of the memory the lab may use, at most HEAP_MAX_MB, at least 2 GiB."""
+    from . import cluster, simulate
+
+    workers = simulate.search_workers() or max(1, (os.cpu_count() or 2) - 2)
+    try:
+        heap = cluster.free()[1] // 4
+    except Exception:  # noqa: BLE001
+        heap = 4096
+    return workers, max(2048, min(HEAP_MAX_MB, heap))
+
+
+def command(check_id: str, cfg: str, spec: str, workers: int, heap_mb: int) -> tuple[list[str], str | None]:
+    """TLC on one configuration: in the Java image, on the CPUs the lab may use, where
+    Docker is there, else with the host's java. The container's name, if any."""
+    d = _dir(check_id)
+    shutil.rmtree(d / "meta", ignore_errors=True)  # what an interrupted run left
+    docker = bool(shutil.which("docker"))
+    tlc = ["nice", "-n", "19", "java", f"-Xmx{heap_mb}m", "-XX:+UseParallelGC", "-cp", "/tla/tla2tools.jar" if docker else str(jar()),
+           "tlc2.TLC", "-config", cfg, "-workers", str(workers), "-lncheck", "final", "-deadlock",  # deadlock is not checked
+           "-metadir", "/meta" if docker else str(d / "meta"), spec]
+    if not docker:
+        return tlc, None
+    from .simulate import _lab_cpus
+
+    _image()
+    name = container_name(check_id)
+    (d / "meta").mkdir()  # TLC's states on the lab's disk, not in the container's layer, removed after each configuration
+    return (["docker", "run", "--rm", "--name", name, "--label", "obgp-lab", *_lab_cpus(workers), "--memory", f"{heap_mb + 2048}m",
+             "--network", "none", "--pids-limit", "8192",
+             "-v", f"{d / 'spec'}:/spec", "-v", f"{d / 'meta'}:/meta", "-v", f"{jar()}:/tla/tla2tools.jar:ro", "-w", "/spec", "-u", f"{os.getuid()}:{os.getgid()}",
+             "-e", "HOME=/tmp", "-e", f"{host.MARK}=1", LAB_JAVA_IMAGE, *tlc], name)  # marked: the host load counts TLC as the lab's
+
+
+def hours_of(entry: dict, cfg: str) -> float:
+    """The hours one configuration may run: those a resume gave it, else those of the check."""
+    return (entry.get("more_hours") or {}).get(cfg) or entry["hours"]
+
+
+class Interrupted(Exception):
+    """The check was stopped or paused before TLC began."""
+
+
+def _run_one(entry: dict, cfg: str, workers: int, heap_mb: int) -> dict:
+    out = out_path(entry["id"], cfg)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    args, container = command(entry["id"], cfg, entry["spec"], workers, heap_mb)
+    if check(entry["id"])["state"] != "running":
+        raise Interrupted
+    began, hours = time.monotonic(), hours_of(entry, cfg)
+    with open(out, "w") as f:
+        proc = subprocess.Popen(args, cwd=_dir(entry["id"]) / "spec", stdout=f, stderr=subprocess.STDOUT, start_new_session=True,
+                                env={**os.environ, host.MARK: "1"})
+        _update(entry["id"], current=cfg, current_began=time.time(), group=proc.pid, group_born=host.process_start(proc.pid), container=container)
+        timed_out = False
+        try:
+            proc.wait(timeout=hours * 3600)
+        except subprocess.TimeoutExpired:
+            timed_out = True
+            if container:
+                subprocess.run(["docker", "rm", "-f", container], capture_output=True, timeout=60)
+            with contextlib.suppress(OSError):
+                os.killpg(proc.pid, signal.SIGKILL)
+            proc.wait()
+    shutil.rmtree(_dir(entry["id"]) / "meta", ignore_errors=True)
+    verdict = parse(out.read_text(errors="replace"), timed_out)
+    if verdict.get("error") == "TLC ended without a verdict" and proc.returncode:  # Docker, memory or a signal: no verdict
+        why = {125: "Docker could not start TLC", 137: f"TLC was killed, perhaps out of memory at {heap_mb + 2048} MiB"}.get(proc.returncode, "")
+        raise RuntimeError(f"{cfg}: TLC ended with code {proc.returncode} without a verdict{', ' + why if why else ''}")
+    return {**verdict, "seconds": round(time.monotonic() - began, 1)}
+
+
+def execute(check_id: str) -> dict:
+    """Runs a queued check in this process, the worker the queue starts: every
+    configuration without a verdict yet, one after another."""
+    with _exclusive():
+        entry = check(check_id)
+        if entry["state"] not in ("queued", "running"):
+            raise ValueError(f"Model check {check_id} is {entry['state']}.")
+        entry = _update(check_id, state="running", pid=os.getpid(), born=host.process_start(os.getpid()),
+                        began=datetime.now(UTC).isoformat(timespec="seconds"))
+    try:
+        workers, heap = resources()
+        _update(check_id, workers=workers, heap_mb=heap)
+        for cfg in entry["configs"]:
+            now = check(check_id)
+            if now["state"] != "running":
+                return now
+            if cfg in now.get("results", {}):
+                continue
+            try:
+                verdict = _run_one(entry, cfg, workers, heap)
+            except Interrupted:
+                return check(check_id)
+            if check(check_id)["state"] != "running":  # stopped or paused meanwhile: this one has no verdict
+                return check(check_id)
+            _change(check_id, lambda now, cfg=cfg, verdict=verdict: {"results": {**now.get("results", {}), cfg: verdict}})
+        changes = {"state": "done"}
+    except Exception as e:  # noqa: BLE001  TLC or Docker failed: the check tells why, resume runs the configuration again
+        changes = {"state": "failed", "error": str(e)[-300:]}
+    changes |= {"finished": datetime.now(UTC).isoformat(timespec="seconds"), "group": None, "current": None, "container": None}
+    entry = _change(check_id, lambda now: changes if now.get("state") == "running" else None)
+    with _exclusive():
+        write_atomic(queue_file(), json.dumps([n for n in queued() if n != queue_name(check_id)]))
+    return entry
+
+
+def trace(text: str) -> list[dict]:
+    """TLC's counterexample, state by state: its title (number and action) and each variable with its value."""
+    states, current, var = [], None, None
+    for line in text.splitlines():
+        if m := re.match(r"^(\d+): Back to state (\d+)", line):  # the behavior loops: a lasso
+            states.append({"title": f"{m[1]}: back to state {m[2]}", "vars": [], "back": True})
+            current, var = None, None
+        elif m := re.match(r"^(\d+): (.*)$", line) or re.match(r"^State (\d+): (.*)$", line):
+            action = re.sub(r" line \d+, col \d+ to line \d+, col \d+ of module \w+", "", m[2].strip("<>"))
+            current, var = {"title": f"{m[1]}: {action}", "vars": []}, None
+            states.append(current)
+        elif current is not None and (m := re.match(r"^(?:/\\ )?(\w+) = (.*)$", line)):  # a single variable has no conjunction
+            var = [m[1], m[2]]
+            current["vars"].append(var)
+        elif current is not None and var is not None and line.startswith(" "):
+            var[1] += "\n" + line.strip()
+        elif current is not None and not line.strip():
+            var = None
+        elif current is not None and line and not line.startswith(("/\\", " ")):
+            current, var = None, None
+    out, before = [], {}
+    for s in states:  # after the first state only what changed, as a reader follows a behavior
+        if s.get("back"):
+            out.append({"title": s["title"], "vars": [], "same": 0})
+            continue
+        now = dict(s["vars"])
+        changed = [(k, v) for k, v in now.items() if before.get(k) != v]
+        out.append({"title": s["title"], "vars": changed if before else list(now.items()), "same": len(now) - len(changed) if before else 0})
+        before = now
+    return out
+
+
+def readable(cfg: str) -> str:
+    """A configuration as a person reads it: each constant, invariant and property on a line of its own."""
+    out = []
+    for line in cfg.splitlines():
+        head, _, rest = line.partition(" ")
+        items = rest.split()
+        if head in ("CONSTANTS", "CONSTANT", "INVARIANTS", "INVARIANT", "PROPERTIES", "PROPERTY") and len(items) > 1 \
+                and (not head.startswith("CONSTANT") or all(re.fullmatch(r"\w+(=|<-)\S+", i) for i in items)):
+            out += [head, *(f"  {i}" for i in items)]
+        else:
+            out.append(line)
+    return "\n".join(out)
+
+
+PROGRESS = re.compile(r"([\d,]+) distinct states found.*?([\d,]+) states left on queue")
+
+
+def topology_of(cfg: str) -> str:
+    """The topology of a configuration named as gen.sh names them, topology-pruning-tables[-suffix]."""
+    return cfg.removeprefix("cfg/").removesuffix(".cfg").split("-")[0]
+
+
+def estimate(entry: dict) -> dict:
+    """How far a check is: seconds since it began, TLC's states and open queue in the configuration it checks,
+    and the seconds left, estimated from configurations that ended on the same topology, the median of
+    their times. left_s counts only the configurations it can estimate, unknown tells how many it cannot.
+    at_most_s is the bound the hours per configuration set."""
+    import statistics
+
+    done = entry.get("results") or {}
+    left = [c for c in entry["configs"] if c not in done]
+    by_topology: dict[str, list[float]] = {}
+    for c, r in done.items():
+        if r.get("verdict") == "ok" and r.get("seconds") is not None:
+            by_topology.setdefault(topology_of(c), []).append(r["seconds"])
+    now, current = time.time(), entry.get("current") if entry.get("state") == "running" else None
+    out = {"elapsed_s": None, "states": None, "queue": None, "left_s": 0.0, "unknown": 0,
+           "at_most_s": sum(hours_of(entry, c) for c in left) * 3600}
+    if entry.get("began"):
+        end = datetime.fromisoformat(entry["finished"]).timestamp() if entry.get("finished") and entry.get("state") != "running" else now
+        out["elapsed_s"] = round(end - datetime.fromisoformat(entry["began"]).timestamp())
+    for c in left:
+        typical = by_topology.get(topology_of(c))
+        if not typical:
+            out["unknown"] += 1
+            continue
+        median = statistics.median(typical)
+        if c == current and entry.get("current_began"):  # what it took so far counts: never less than that left
+            median = max(0.0, median - (now - entry["current_began"]))
+        out["left_s"] += median
+    if current and entry.get("current_began"):
+        out["at_most_s"] -= min(hours_of(entry, current) * 3600, now - entry["current_began"])
+        path = out_path(entry["id"], current)
+        with contextlib.suppress(OSError):
+            if found := PROGRESS.findall(path.read_text(errors="replace")[-4000:]):
+                out["states"], out["queue"] = (int(x.replace(",", "")) for x in found[-1])
+    out["left_s"] = round(out["left_s"])
+    out["at_most_s"] = round(max(0, out["at_most_s"]))
+    return out
+
+
+def summary(entry: dict) -> dict:
+    """How many configurations ended how: holds, expected, unexpected, time, and how many are left."""
+    expect, results = entry.get("expect") or {}, entry.get("results") or {}
+    seen = [outcome(results.get(c), expect.get(c)) for c in entry["configs"]]
+    return {k: seen.count(k) for k in ("holds", "expected", "unexpected", "time")} | {"left": seen.count(None)}

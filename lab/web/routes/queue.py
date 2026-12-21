@@ -75,6 +75,13 @@ def queue_resume(request: Request):
     return RedirectResponse(back(request, "/results"), 303)
 
 
+@router.post("/queue/cancel")
+def queue_cancel(request: Request, name: str):
+    """One waiting or running job leaves the queue, named in the query."""
+    jobs.stop(name)
+    return RedirectResponse(back(request, "/results"), 303)
+
+
 @router.post("/queue/stop")
 def queue_stop(request: Request):
     jobs.stop_all()

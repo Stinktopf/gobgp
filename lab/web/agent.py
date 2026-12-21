@@ -16,7 +16,7 @@ from datetime import UTC
 
 from pydantic import ValidationError
 
-from .. import analysis, archive, cluster, config, estimate, host, marks, scenario, simulate, simulation, topology, update
+from .. import analysis, archive, cluster, config, estimate, host, marks, scenario, simulate, simulation, tla, topology, update
 from ..config import Experiment
 from ..modes import MODES
 from ..problems import SHAPE, grouped, verdict
@@ -51,13 +51,18 @@ def _progress(dataset: Dataset) -> dict:
 
 def status() -> dict:
     """The queue, the running result with its run, attempt and phase, or the simulator answering a result again with
-    how many orders it played, the cluster and the host."""
+    how many orders it played, or the running search or model check, the cluster and the host."""
     active = jobs.active()
     running = None
     if not active and (answering := jobs.answering()):
         a = simulate.again(answering) or {}
         running = {"result": answering.name, "state": "running", "simulator": True, "phase": a.get("phase"),
                    "orders_played": a.get("done"), "orders": a.get("total")}
+    if not active and not running and (search := simulation.running()):
+        running = {"search": search["id"], "state": "running", "progress": search.get("progress")}
+    if not active and not running and (checking := tla.running()):
+        running = {"model_check": checking["id"], "state": "running", "config": checking.get("current"),
+                   "configs_done": len(checking.get("results") or {}), "configs": len(checking["configs"]), **tla.estimate(checking)}
     if active:
         s = active.status
         # A result that ended still holds the cluster while the lab cleans up: its state says so, its phase what the lab does.
@@ -123,7 +128,7 @@ def results() -> list[dict]:
     return [*({"name": d.name, "experiment": d.experiment.name, "state": d.state, "created": d.meta.get("created"), **_progress(d),
                "verdict": _verdict_of(d)} for d in here),
             *({"name": line["name"], "state": "on Zenodo", "doi": line["doi"], "bytes": line["bytes"]}
-              for line in archive.index() if line["name"] not in names)]
+              for line in archive.items_index("result") if line["name"] not in names)]
 
 
 def _verdict_of(d: Dataset) -> dict:
@@ -401,8 +406,12 @@ def experiment_of(name: str) -> dict:
 
 def simulation_searches() -> list[dict]:
     """The searches of the simulator, the newest first: parameters, state, how many findings (found) and how many
-    problems they make, as the web interface groups them."""
-    return simulation.searches()
+    problems they make, as the web interface groups them, archived or not. Then the archived searches on Zenodo not in
+    this lab, which fetch_result with kind search fetches."""
+    here = simulation.searches()
+    held = {s["id"] for s in here}
+    return here + [{"id": line["name"], "state": "on Zenodo", "doi": line["doi"]}
+                   for line in archive.items_index("search") if line["name"] not in held]
 
 
 def simulation_search(search_id: str) -> dict:
@@ -620,15 +629,20 @@ def start(experiment: str) -> dict:
     return {"result": result, "queue": jobs.queue()}
 
 
-@controlled(lambda name: f"fetch {name} from Zenodo")
-def fetch_result(name: str) -> dict:
-    """Fetches an archived result of the index from Zenodo into this lab, checked file by file against its manifest."""
-    line = next((line for line in archive.index() if line["name"] == name), None)
+@controlled(lambda name, kind="result": f"fetch {name} from Zenodo")
+def fetch_result(name: str, kind: str = "result") -> dict:
+    """Fetches an archived result of the index from Zenodo into this lab, checked file by file against its manifest.
+    With kind search or check, an archived search of the simulator or model check, as simulation_searches and
+    model_checks list them."""
+    line = next((line for line in archive.items_index(kind) if line["name"] == name), None)
     if not line:
-        raise ValueError(f"{name} is not in the index of archived results")
-    archive.fetch(line)
+        raise ValueError(f"{name} is not in the index of archived {kind}s")
+    if kind == "result":
+        archive.fetch(line)
+    else:
+        archive.fetch_item(line)
     tokens.record(f"fetched {name} from Zenodo")
-    return result(name)
+    return result(name) if kind == "result" else {"kind": kind, "name": name, "fetched": True}
 
 
 @controlled(lambda name: f"stop {name}")
@@ -755,8 +769,8 @@ def predict(topology: str, scenario: str, tables: bool = False, seeds: int = 20)
     how many orders it found loops, black holes, lost routes or blocking on the way (transient-loop, transient-hole,
     transient-lost, transient-blocked). With tables the OBGP modes keep a table per neighbor (-pn). One prefix, no timers. At most 100
     orders and 10 minutes, at the lowest priority, refused while a result or a search runs."""
-    if cluster.holder() or simulation.running():
-        raise ValueError("A result or a search runs: the simulator would disturb it. Try again when status shows none.")
+    if cluster.holder() or simulation.running() or tla.running():
+        raise ValueError("A result, a search or a model check runs: the simulator would disturb it. Try again when status shows none.")
     try:
         out = simulate.predict(topology, scenario, max(1, min(seeds, PREDICT_SEEDS_MAX)), tables=tables, guest=True,
                                timeout=PREDICT_TIMEOUT_S)
@@ -786,6 +800,91 @@ def stop_simulation(search_id: str) -> dict:
     stopped = simulation.stop(search_id)
     tokens.record(f"stopped the simulator search {search_id}")
     return stopped
+
+
+def model_checks() -> list[dict]:
+    """The model checks with TLC, the newest first: state, configurations, and how many hold, are violated as
+    expected, are unexpected (another violation, an error, or no violation where one was expected) or out of time,
+    and how many are left, archived or not. Then the archived checks on Zenodo not in this lab, which fetch_result
+    with kind check fetches."""
+    here = tla.checks()
+    held = {c["id"] for c in here}
+    return [{k: c.get(k) for k in ("id", "started", "by", "state", "spec", "hours", "error", "current", "archived")}
+            | {"configs": len(c["configs"]), "ended": tla.summary(c)} for c in here] \
+        + [{"id": line["name"], "state": "on Zenodo", "doi": line["doi"]} for line in archive.items_index("check") if line["name"] not in held]
+
+
+def model_check(check_id: str) -> dict:
+    """One model check: per configuration its verdict (ok: every state searched without a violation, failed: the
+    first error, time: out of time, not exhausted), the distinct states, the depth and the seconds, the configurations
+    left, the workers and heap TLC had, and an estimate: seconds left from configurations that ended on the same
+    topology (unknown: how many it cannot estimate), the bound the hours set, and TLC's states and open queue now.
+    model_check_file reads a file it got."""
+    entry = tla.check(check_id)
+    done = entry.get("results") or {}
+    return ({k: v for k, v in entry.items() if k not in ("pid", "born", "group", "group_born", "container", "configs")}
+            | {"configs": len(entry["configs"]), "left": [c for c in entry["configs"] if c not in done], "ended": tla.summary(entry), "files": len(tla.files(check_id)),
+               "estimate": tla.estimate(entry),
+               "outcomes": {c: tla.outcome(r, (entry.get("expect") or {}).get(c)) for c, r in done.items()}})
+
+
+def model_check_file(check_id: str, name: str) -> dict:
+    """One file a model check got, as it got it, e.g. to compare it with a local copy."""
+    return {"check": check_id, "name": name, "text": tla.file_text(check_id, name)}
+
+
+def model_check_log(check_id: str, config: str = "", lines: int = 80) -> dict:
+    """The last lines of TLC's output for one configuration of a model check, e.g. a counterexample. Without a
+    configuration, what the worker that runs the check wrote, e.g. why the check failed."""
+    return {"check": check_id, "config": config, "log": tla.log(check_id, config, lines)}
+
+
+@controlled(lambda files, spec="MC", configs=None, hours=tla.HOURS: f"queue a model check of {spec}.tla with {len(configs or [n for n in files if n.endswith('.cfg')])} configurations")
+def start_model_check(files: dict[str, str], spec: str = "MC", configs: list[str] | None = None, hours: float = tla.HOURS) -> dict:
+    """Queues a model check with TLC: files maps names (letters, digits, - and _, ending in .tla or .cfg, configurations
+    also under cfg/) to their text, spec is the module TLC checks, configs the configurations to check, all by default,
+    one after another, each at most hours. TLC searches every state with liveness checked at the end, on the CPUs
+    the lab may use. Deadlock is not checked. A configuration expects a violation with a line \\* expect: Inv violated,
+    for a temporal property \\* expect: Temporal violated. The files stay on this host, in no result or archive. It waits in the lab's queue as a search does."""
+    token = tokens.caller.get()
+    check_id = tla.start(files, spec, configs, hours, by=token["name"] if token else None)
+    tokens.record(f"started the model check {check_id}")
+    return {"check": check_id}
+
+
+@controlled(lambda check_id: f"stop the model check {check_id}")
+def stop_model_check(check_id: str) -> dict:
+    """Stops a model check that runs or waits. The verdicts it has stay."""
+    stopped = tla.stop(check_id)
+    tokens.record(f"stopped the model check {check_id}")
+    return stopped
+
+
+@controlled(lambda check_id, hours=0: f"resume the model check {check_id}")
+def resume_model_check(check_id: str, hours: float = 0) -> dict:
+    """Queues a stopped or failed model check again: it goes on with the configurations without a verdict. With hours,
+    those that ran out of time run again with that many hours each."""
+    out = tla.resume(check_id, hours)
+    tokens.record(f"resumed the model check {check_id}")
+    return out
+
+
+@controlled(lambda check_id, hours=0: f"run the model check {check_id} again")
+def rerun_model_check(check_id: str, hours: float = 0) -> dict:
+    """Queues a new model check of the files a check got: every configuration from the start, with the expected
+    violations read anew from them, each at most hours, by default the hours of the check. The check stays as it is."""
+    token = tokens.caller.get()
+    new = tla.rerun(check_id, hours, by=token["name"] if token else None)
+    tokens.record(f"ran the model check {check_id} again as {new}")
+    return {"check": new, "from": check_id}
+
+
+@controlled(lambda check_id: f"delete the model check {check_id}")
+def delete_model_check(check_id: str) -> dict:
+    """Deletes a model check that ended, with its files and TLC's output."""
+    out = tla.delete(check_id)
+    tokens.record(f"deleted the model check {check_id}")
+    return out
 
 
 @controlled(lambda search_id, finding: f"make finding {finding} of the simulator search {search_id} an experiment")

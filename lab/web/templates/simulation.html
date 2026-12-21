@@ -26,6 +26,7 @@
 {%- endmacro %}
 {% block title %}Simulation – OBGP Lab{% endblock %}
 {% block content %}
+
 {% call list_header("Simulation", "#findings" if groups else "") %}
   {% if groups %}<button type="button" class="btn btn-icon" data-groups-all data-tip="Collapse all" aria-label="Collapse all">{{ icon("chevron-down", "group-chevron") }}</button>{% endif %}
   <form method="post" hidden data-picked><button class="btn btn-danger" data-confirm="Delete?" aria-label="Delete">{{ icon("delete") }}Delete <span data-count></span></button></form>
@@ -34,14 +35,14 @@
 {{ problem(error) }}
 
 
-{% if searches %}
+{% if searches or remote %}
 <div class="card mb-6 overflow-x-auto">
   <table class="list">
     <thead><tr><th class="w-0 pr-0"><label class="hit inline-flex" data-tip="Pick every search that ended"><input type="checkbox" class="accent-uoft-700 dark:accent-uoft-400" aria-label="Pick every search that ended" data-pick-all></label></th><th>Search</th><th class="num" data-tip="Problems, each with its networks">Problems</th><th class="num hidden sm:table-cell">Started</th><th></th></tr></thead>
     <tbody>
     {% for s in searches %}
       <tr onclick="location.href = '/simulation?search={{ s.id }}'" {% if current and s.id == current.id %}aria-current="true" class="bg-slate-50 dark:bg-white/5"{% endif %}>
-        <td class="w-0 pr-0" onclick="event.stopPropagation()">{% if s.state not in ("running", "queued") %}<label class="hit inline-flex"><input type="checkbox" class="accent-uoft-700 dark:accent-uoft-400" value="{{ s.id }}" aria-label="Pick this search" data-pick></label>{% endif %}</td>
+        <td class="w-0 pr-0" onclick="event.stopPropagation()">{% if s.state not in ("running", "queued") and not s.archived %}<label class="hit inline-flex"><input type="checkbox" class="accent-uoft-700 dark:accent-uoft-400" value="{{ s.id }}" aria-label="Pick this search" data-pick></label>{% endif %}</td>
         <td class="w-full max-w-0 sm:min-w-72 sm:max-w-none">
           <div class="flex items-center gap-2">{{ star_button("search", s.id, s.starred, "/simulation?search=" ~ (current.id if current else s.id), "the searches") }}<div class="min-w-0 flex-1">
           <a href="/simulation?search={{ s.id }}" class="block truncate font-medium">Up to {{ s.routers }} routers{% if s.family %}, {{ s.family }}{% endif %}{% if search_notes.get(s.id) %} <span class="note-count font-normal" data-tip="Open notes">{{ icon("note") }}{{ search_notes[s.id] }}</span>{% endif %}<span class="muted font-normal sm:hidden">, {{ s.started | created }}</span></a>
@@ -52,8 +53,16 @@
         <td class="num muted hidden whitespace-nowrap sm:table-cell">{{ s.started | created }}</td>
         <td class="w-0 pr-5 text-right whitespace-nowrap" onclick="event.stopPropagation()">
           {% if s.state in ("running", "queued") %}<span class="inline-flex items-center gap-3">{{ search_progress(s) }}<form method="post" action="/simulation/{{ s.id }}/stop" class="inline">{% if s.state == "queued" %}<button class="btn btn-danger" data-confirm="Cancel this search?" data-confirm-text="It leaves the queue.">Cancel</button>{% else %}<button class="btn btn-danger" data-confirm="Stop this search?" data-confirm-text="What it found so far is lost.">Stop</button>{% endif %}</form></span>
-          {% elif s.state != "done" %}{{ state_badge(s.state) }}{% endif %}
+          {% elif s.state != "done" %}{{ state_badge(s.state) }}{% elif s.archived %}<span class="tag tag-accent" data-tip="Frozen with a manifest of every file">archived</span>{% endif %}
         </td>
+      </tr>
+    {% endfor %}
+    {% for line in remote %}
+      <tr>
+        <td class="w-0 pr-0"></td>
+        <td class="w-full max-w-0 sm:min-w-72 sm:max-w-none"><span class="block truncate font-medium">Search {{ line.name }}</span><span class="item-note block truncate">On Zenodo{{ ' sandbox' if line.use == 'sandbox' }}, DOI {{ line.doi }}</span></td>
+        <td></td><td class="hidden sm:table-cell"></td>
+        <td class="w-0 pr-5 text-right"><form method="post" action="/simulation/fetch?name={{ line.name }}"><button class="btn" data-tip="Fetches it from Zenodo, every file checked against its manifest">Fetch</button></form></td>
       </tr>
     {% endfor %}
     </tbody>
@@ -61,6 +70,13 @@
 </div>
 {% endif %}
 
+{% if current and current.state == "done" %}
+<div class="mb-3 flex flex-wrap items-center gap-2">
+  <p class="muted mr-auto text-sm">Search of {{ current.started | created }}{% if current.archived %}, archived{% endif %}</p>
+  {% set base, name, archived, warning = "/simulation/" ~ current.id, "this search", current.archived, "" %}{% include "partials/archive-actions.html" %}
+</div>
+{% if current.archived and not zenodo %}{% set upload_action, upload_name, upload_warning = "/simulation/" ~ current.id ~ "/zenodo", "The search", "" %}{% include "partials/zenodo-upload.html" %}{% endif %}
+{% endif %}
 {% if not current %}
 <p class="empty-state">No searches yet.</p>
 {% elif current.state in ("running", "queued") %}

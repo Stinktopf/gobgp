@@ -1,11 +1,11 @@
 """Simulation: searches of the simulator, their findings, and each finding
 replayed step by step, every mode at hand."""
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, Form, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 
-from ... import marks, simulation
+from ... import archive, marks, simulation, tla
 from ..common import with_error
 from ..context import render
 
@@ -13,7 +13,9 @@ router = APIRouter()
 
 
 @router.get("/simulation", response_class=HTMLResponse)
-def area(request: Request, search: str = "", error: str = ""):
+def area(request: Request, search: str = "", error: str = "", tab: str = ""):
+    if tab == "checks":  # where the model checks were before they got a page of their own
+        return RedirectResponse("/model-checks", status_code=301)
     marked = marks.starred("search")
     every = sorted(({**s, "left_s": simulation.left_s(s), "starred": s["id"] in marked} for s in simulation.searches()),
                    key=lambda s: not s["starred"])  # starred first, each part newest first
@@ -37,7 +39,15 @@ def area(request: Request, search: str = "", error: str = ""):
         groups[-1]["problems"].append(p)
     return render(request, "simulation.html", nav="simulation", searches=every, current=current, groups=groups, error=error,
                   search_notes=marks.counts("search"), case_notes=marks.counts("case"),
-                  marks_on={"kind": "search", "name": current["id"]} if current else None)
+                  marks_on={"kind": "search", "name": current["id"]} if current else None,
+                  remote=[line for line in archive.items_index("search") if line["name"] not in {s["id"] for s in every}],
+                  **(_archive_context("search", current["id"]) if current else {}))
+
+
+def _archive_context(kind: str, item_id: str) -> dict:
+    """What a page needs to archive an item and bring it to Zenodo."""
+    from ... import zenodo
+    return {"zenodo": archive.item_zenodo(kind, item_id), "index_entry": archive.item_entry(kind, item_id), "zenodo_tokens": zenodo.state()}
 
 
 @router.get("/simulation/{search_id}/state")
@@ -83,6 +93,42 @@ def delete_picked(request: Request):
     return RedirectResponse(with_error("/simulation", "Not deleted: " + " ".join(problems)) if problems else "/simulation", status_code=303)
 
 
+def _archive_action(kind: str, item_id: str, action: str, use: str = "", confirm: str = "") -> None:
+    """Archive, unarchive or the Zenodo step of a search or model check, see archive.py."""
+    match action:
+        case "archive":
+            archive.freeze_item(kind, item_id)
+        case "unarchive":
+            archive.unfreeze_item(kind, item_id)
+        case "zenodo":
+            archive.zenodo_item(kind, item_id, use, confirm)
+
+
+@router.post("/simulation/fetch")
+async def search_fetch(name: str):
+    """An archived search of the index, fetched from Zenodo."""
+    line = next((line for line in archive.items_index("search") if line["name"] == name), None)
+    try:
+        if not line:
+            raise ValueError(f"{name} is not in the index of archived searches")
+        await run_in_threadpool(archive.fetch_item, line)
+    except ValueError as e:
+        return RedirectResponse(with_error("/simulation", str(e)), status_code=303)
+    return RedirectResponse(f"/simulation?search={name}", status_code=303)
+
+
+@router.post("/simulation/{search_id}/archive")
+@router.post("/simulation/{search_id}/unarchive")
+@router.post("/simulation/{search_id}/zenodo")
+async def search_archive(request: Request, search_id: str, use: str = Form(""), confirm: str = Form("")):
+    action = request.url.path.rsplit("/", 1)[1]
+    try:
+        await run_in_threadpool(_archive_action, "search", search_id, action, use, confirm)
+    except (LookupError, ValueError) as e:
+        return RedirectResponse(with_error(f"/simulation?search={search_id}", str(e)), status_code=303)
+    return RedirectResponse(f"/simulation?search={search_id}", status_code=303)
+
+
 @router.post("/simulation/{search_id}/delete")
 def delete(search_id: str):
     try:
@@ -90,6 +136,167 @@ def delete(search_id: str):
     except (LookupError, ValueError) as e:
         return RedirectResponse(with_error(f"/simulation?search={search_id}", str(e)), status_code=303)
     return RedirectResponse("/simulation", status_code=303)
+
+
+def _check(check_id: str) -> dict:
+    try:
+        entry = tla.check(check_id)
+    except LookupError:
+        raise HTTPException(404, f"No model check {check_id}.") from None
+    return {**entry, "ended": tla.summary(entry), "estimate": tla.estimate(entry)}
+
+
+@router.get("/model-checks", response_class=HTMLResponse)
+def model_checks(request: Request, error: str = ""):
+    """The model checks, newest first."""
+    checks = [{**c, "ended": tla.summary(c), "estimate": tla.estimate(c)} for c in tla.checks()]
+    return render(request, "model-checks.html", nav="model-checks", checks=checks, error=error,
+                  remote=[line for line in archive.items_index("check") if line["name"] not in {c["id"] for c in checks}])
+
+
+@router.get("/model-checks/{check_id}", response_class=HTMLResponse)
+def model_check(request: Request, check_id: str, error: str = ""):
+    """A model check: its configurations by topology, each with its verdict, and the files it got."""
+    entry = _check(check_id)
+    results, expect, groups = entry.get("results") or {}, entry.get("expect") or {}, {}
+    for c in entry["configs"]:
+        topology, result = tla.topology_of(c), results.get(c) or {}
+        name = c.removeprefix("cfg/").removesuffix(".cfg")
+        groups.setdefault(topology, []).append({
+            "config": c, "label": name.removeprefix(topology + "-") or name, "expect": expect.get(c),
+            "outcome": tla.outcome(result, expect.get(c)), "error": result.get("error"), "states": result.get("states"),
+            "depth": result.get("depth"), "seconds": result.get("seconds"),
+            "current": c == entry.get("current") and entry["state"] == "running",
+            "href": f"/model-checks/{check_id}/config?name={c}"})
+    return render(request, "model-check.html", nav="model-checks", check=entry, error=error, files=tla.files(check_id),
+                  groups=[{"name": k, "rows": v} for k, v in groups.items()], **_archive_context("check", check_id))
+
+
+@router.get("/model-checks/{check_id}/state")
+def model_check_state(request: Request, check_id: str):
+    """Polled while a check waits or runs: how far it is, and a reload once it ended."""
+    try:
+        entry = _check(check_id)
+    except HTTPException:
+        entry = {"state": "gone"}
+    if entry["state"] not in ("running", "queued"):
+        return Response(headers={"HX-Refresh": "true"})
+    return render(request, "partials/check-progress.html", c=entry)
+
+
+@router.get("/model-checks/{check_id}/config", response_class=HTMLResponse)
+def model_check_config(request: Request, check_id: str, name: str):
+    """One configuration of a check: its verdict and TLC's output, a counterexample among it."""
+    entry = _check(check_id)
+    if name not in entry["configs"]:
+        raise HTTPException(404, f"Model check {check_id} has no configuration {name}.")
+    result, expect = (entry.get("results") or {}).get(name) or {}, (entry.get("expect") or {}).get(name)
+    outcome = tla.outcome(result, expect)
+    live = name == entry.get("current") and entry["state"] == "running"
+    if request.headers.get("HX-Request") and not live:  # the polled page: TLC ended, the whole page with the verdict
+        return Response(headers={"HX-Refresh": "true"})
+    verdict = {"holds": "Holds", "expected": "Violated as expected", "unexpected": "Unexpected", "time": "Out of time",
+               None: "Runs" if live else "No verdict yet"}[outcome]
+    return render(request, "model-check-config.html", nav="model-checks", check=entry, config=name, expect=expect, outcome=outcome, live=live,
+                  verdict=verdict, result={"states": None, "depth": None, "seconds": None, "error": None, **result},
+                  label=name.removeprefix("cfg/").removesuffix(".cfg"), log=(log := tla.log(check_id, name, 4000)), trace=tla.trace(log),
+                  cfg=tla.readable(tla.file_text(check_id, name)) if name in tla.files(check_id) else "")
+
+
+@router.get("/model-checks/{check_id}/log", response_class=Response)
+def model_check_log(check_id: str, config: str = "", lines: int = 400):
+    try:
+        return Response(tla.log(check_id, config, lines), media_type="text/plain; charset=utf-8")
+    except LookupError as e:
+        raise HTTPException(404, str(e)) from None
+
+
+@router.get("/model-checks/{check_id}/file", response_class=Response)
+def model_check_file(request: Request, check_id: str, name: str, raw: bool = False):
+    """A file a check got: a page of the lab, with raw the text alone."""
+    entry = _check(check_id)
+    try:
+        text = tla.file_text(check_id, name)
+    except LookupError as e:
+        raise HTTPException(404, str(e)) from None
+    if raw:
+        return Response(text, media_type="text/plain; charset=utf-8")
+    return render(request, "model-check-file.html", nav="model-checks", check=entry, name=name, text=text)
+
+
+@router.post("/model-checks")
+async def model_check_start(request: Request):
+    """A check of the files uploaded, a ZIP or .tla and .cfg files, queued as a search is."""
+    form = await request.form()
+    files: dict[str, str] = {}
+    try:
+        room = 5 * tla.MAX_BYTES  # a ZIP may hold other files, skipped
+        for upload in form.getlist("files"):
+            data = await upload.read(room + 1)
+            room -= len(data)
+            if room < 0:
+                raise ValueError(f"The upload is larger than {5 * tla.MAX_BYTES // 1_000_000} MB.")
+            name = (upload.filename or "").replace("\\", "/").rsplit("/", 1)[-1]
+            if name.endswith(".zip"):
+                files |= tla.from_zip(data)
+            elif name.endswith(".cfg"):
+                files[f"cfg/{name}"] = data.decode("utf-8", errors="replace")
+            elif name.endswith(".tla"):
+                files[name] = data.decode("utf-8", errors="replace")
+        check_id = tla.start(files, str(form.get("spec") or "MC").removesuffix(".tla"), None, float(form.get("hours") or tla.HOURS),
+                             by="web interface")
+    except ValueError as e:
+        return RedirectResponse(with_error("/model-checks", str(e)), status_code=303)
+    return RedirectResponse(f"/model-checks/{check_id}", status_code=303)
+
+
+@router.post("/model-checks/fetch")
+async def model_check_fetch(name: str):
+    """An archived model check of the index, fetched from Zenodo."""
+    line = next((line for line in archive.items_index("check") if line["name"] == name), None)
+    try:
+        if not line:
+            raise ValueError(f"{name} is not in the index of archived model checks")
+        await run_in_threadpool(archive.fetch_item, line)
+    except ValueError as e:
+        return RedirectResponse(with_error("/model-checks", str(e)), status_code=303)
+    return RedirectResponse(f"/model-checks/{name}", status_code=303)
+
+
+@router.post("/model-checks/delete")
+def model_checks_delete(request: Request):
+    """The checks picked in the list."""
+    problems = []
+    for check_id in request.query_params.getlist("ids"):
+        try:
+            tla.delete(check_id)
+        except (LookupError, ValueError) as e:
+            problems.append(f"{check_id}: {e}")
+    target = "/model-checks"
+    return RedirectResponse(with_error(target, "Not deleted: " + " ".join(problems)) if problems else target, status_code=303)
+
+
+@router.post("/model-checks/{check_id}/{action}")
+def model_check_action(check_id: str, action: str, hours: str = Form(""), use: str = Form(""), confirm: str = Form("")):
+    """Stop, resume, run again, delete, archive, unarchive or the Zenodo step of a model check."""
+    try:
+        match action:
+            case "archive" | "unarchive" | "zenodo":
+                _archive_action("check", check_id, action, use, confirm)
+            case "stop":
+                tla.stop(check_id)
+            case "resume":
+                tla.resume(check_id, float(hours or 0))
+            case "rerun":
+                return RedirectResponse(f"/model-checks/{tla.rerun(check_id, float(hours or 0), by='web interface')}", status_code=303)
+            case "delete":
+                tla.delete(check_id)
+                return RedirectResponse("/model-checks", status_code=303)
+            case _:
+                raise HTTPException(404)
+    except (LookupError, ValueError) as e:
+        return RedirectResponse(with_error(f"/model-checks/{check_id}", str(e)), status_code=303)
+    return RedirectResponse(f"/model-checks/{check_id}", status_code=303)
 
 
 @router.get("/simulation/{search_id}/{finding_id}", response_class=HTMLResponse)

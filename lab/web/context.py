@@ -20,6 +20,7 @@ from .. import (
     scenario,
     simulate,
     simulation,
+    tla,
     topology,
 )
 from .. import host as hostload
@@ -122,20 +123,22 @@ def overview() -> dict:
     cluster, Docker or GPU: only results wait for those."""
     active = jobs.active()
     searching = simulation.running()
+    checking = tla.running()
     if searching:
         searching = {**searching, "left_s": simulation.left_s(searching)}
     # The simulator's new answer for a result, as it plays: no cluster needed, as a search.
     answering = {"name": d.name, **(simulate.again(d) or {})} if (d := jobs.answering()) else None
     names = [n for n in jobs.queue() if (not active or n != active.name) and not (searching and n == simulation.queue_name(searching["id"]))
-             and not (answering and n == AGAIN + answering["name"])]
-    results = [n for n in names if not n.startswith(("sim:", AGAIN))]
+             and not (answering and n == AGAIN + answering["name"])
+             and not (checking and n == tla.queue_name(checking["id"]))]
+    results = [n for n in names if not n.startswith(("sim:", "tla:", AGAIN))]
     paused = jobs.paused()
     pause_reason = jobs.pause_reason() if paused else ""
     gpu_wait = jobs.gpu_wait_s() if results else 0
     boot_wait = jobs.boot_wait_s() if results else 0
     docker_down = bool(results) and not hostload.docker_running()
-    if not active and not searching and not answering and not names:
-        return {"active": None, "searching": None, "answering": None, "queue": [], "results_waiting": False, "paused": paused, "pause_reason": pause_reason, "handing_over": "",
+    if not active and not searching and not answering and not checking and not names:
+        return {"active": None, "searching": None, "answering": None, "checking": None, "queue": [], "results_waiting": False, "paused": paused, "pause_reason": pause_reason, "handing_over": "",
                 "gpu_wait_s": 0, "boot_wait_s": 0, "docker_down": False}
     past = estimate.history()
     clock = datetime.now()
@@ -145,6 +148,14 @@ def overview() -> dict:
     for name in names:
         if name.startswith("sim:"):  # a search of the simulator: its time is told on the Simulation page
             queue.append({"name": name, "search": name[4:], "takes_s": None, "ends": None})
+            continue
+        if name.startswith("tla:"):  # a model check: not estimated
+            try:
+                waiting = tla.check(name[4:])
+                label = f"Model check of {waiting['spec']}.tla, {len(waiting['configs'])} configurations"
+            except LookupError:
+                label = "Model check"
+            queue.append({"name": name, "check": name[4:], "label": label, "takes_s": None, "ends": None})
             continue
         if name.startswith(AGAIN):  # the simulator's new answer for a result: minutes, not estimated
             queue.append({"name": name, "again": name[len(AGAIN):], "takes_s": None, "ends": None})
@@ -156,7 +167,9 @@ def overview() -> dict:
         # Its sub-jobs come when it is opened, from /partials/dock/parts.
         queue.append({"name": name, "takes_s": takes, "ends": ends if takes is not None else None})
     # The whole of it: the running result and every waiting one that can be estimated.
-    return {"active": active, "searching": searching, "answering": answering, "results_waiting": bool(results), "active_parts": parts(active, running=True) if active else [], "left_s": left, "active_ends": clock + timedelta(seconds=left) if left is not None else None,
+    if checking:
+        checking = {**checking, "done": len(checking.get("results") or {}), "total": len(checking["configs"]), "estimate": tla.estimate(checking)}
+    return {"active": active, "searching": searching, "answering": answering, "checking": checking, "results_waiting": bool(results), "active_parts": parts(active, running=True) if active else [], "left_s": left, "active_ends": clock + timedelta(seconds=left) if left is not None else None,
             "queue": queue, "paused": paused, "pause_reason": pause_reason, "handing_over": jobs.handing_over(), "gpu_wait_s": gpu_wait, "boot_wait_s": boot_wait, "gpu_busy": hostload.gpu_in_use(hostload.now()) is not False,
             "docker_down": docker_down, "all_ends": ends if queue and ends > clock and not paused and not gpu_wait and not boot_wait and not docker_down else None, "all_s": (ends - clock).total_seconds()}
 

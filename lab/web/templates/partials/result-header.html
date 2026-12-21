@@ -120,45 +120,5 @@
 </div>
 {% endif %}
 {% if result.state == "archived" and not result.zenodo %}
-<dialog id="upload" class="dialog w-full max-w-md">
-  <form method="post" action="/results/{{ result.name }}/zenodo" data-upload>
-    <div class="space-y-4 p-5">
-      <div>
-        <h2 class="font-semibold">Upload to Zenodo</h2>
-        <p class="muted mt-1 text-sm">{{ result.name }} goes there as a draft, which you complete and publish there.</p>
-      </div>
-      <span class="segmented grid w-full grid-cols-2" role="radiogroup" aria-label="Where to">
-        {% for use, label, host in [("sandbox", "Sandbox", "sandbox.zenodo.org"), ("real", "Zenodo", "zenodo.org")] %}
-        <label class="flex justify-center {{ 'opacity-40' if not zenodo_tokens[use] }}" {% if not zenodo_tokens[use] %}data-tip="No token for {{ host }} in the settings"{% endif %}><input type="radio" name="use" value="{{ use }}" data-word="upload to {{ label | lower }}" data-host="{{ host }}" {% if not zenodo_tokens[use] %}disabled{% elif use == "sandbox" or not zenodo_tokens.sandbox %}checked{% endif %}>{{ label }}</label>
-        {% endfor %}
-      </span>
-      <p class="text-sm" data-note="sandbox">A test on sandbox.zenodo.org: its DOIs are not real.</p>
-      <p class="text-sm" data-note="real" hidden>On zenodo.org a published record gets a DOI that cannot be taken back.</p>
-      <label class="block"><span class="label">Type <span class="font-mono" data-say></span> to confirm</span>
-        <input name="confirm" autocomplete="off" spellcheck="false" class="input mt-1 font-mono" required></label>
-    </div>
-    <div class="flex justify-end gap-2 border-t border-slate-900/5 p-4 dark:border-white/10">
-      <button type="button" class="btn" onclick="this.closest('dialog').close()">Cancel</button>
-      <button class="btn btn-primary" data-go disabled>Upload</button>
-    </div>
-  </form>
-</dialog>
-<script>
-(() => {
-  const form = document.querySelector("form[data-upload]");
-  if (!form || form.dataset.ready) return;
-  form.dataset.ready = "1";
-  const typed = form.elements.confirm, go = form.querySelector("[data-go]");
-  const update = () => {
-    const use = form.querySelector("input[name=use]:checked");
-    form.querySelector("[data-say]").textContent = use ? use.dataset.word : "";
-    form.querySelectorAll("[data-note]").forEach((p) => (p.hidden = !use || p.dataset.note !== use.value));
-    go.disabled = !use || typed.value.trim().toLowerCase() !== use.dataset.word;
-    go.textContent = use ? `Upload to ${use.dataset.host}` : "Upload";
-  };
-  form.addEventListener("input", update);
-  form.querySelectorAll("input[name=use]").forEach((r) => r.addEventListener("change", () => { typed.value = ""; update(); }));
-  update();
-})();
-</script>
+{% set upload_action, upload_name = "/results/" ~ result.name ~ "/zenodo", result.name %}{% include "partials/zenodo-upload.html" %}
 {% endif %}

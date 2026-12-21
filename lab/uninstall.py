@@ -23,7 +23,8 @@ SETTINGS_FILES = {
 # Locks of analyses, the copy of the pages a started server serves, the sockets of the proxies to the routers.
 SETTINGS_DIRS = {"analysing", "served-static", "proxy"}
 SEARCHES = "simulation"  # the searches of the simulator: kept as results are, unless purged
-KEPT = {SEARCHES, "marks.json"}  # and the stars and notes on results, searches and cases
+MODEL_CHECKS = "tla"  # model checks with their specifications: kept as results are, unless purged
+KEPT = {SEARCHES, MODEL_CHECKS, "marks.json"}  # and the stars and notes on results, searches and cases
 SYSCTL = Path("/etc/sysctl.d/90-obgp-lab.conf")
 PROC = Path("/proc/sys")
 NEIGH_SYSCTL = Path("/etc/sysctl.d/90-obgp-lab-neigh.conf")

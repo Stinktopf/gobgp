@@ -1,0 +1,51 @@
+{% extends "base.html" %}
+{% from "macros.html" import list_header, problem, state_badge, group_body, icon %}
+{% set words = {"holds": "holds", "expected": "violated as expected", "unexpected": "unexpected", "time": "out of time"} %}
+{% set colors = {"holds": "bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300", "expected": "bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300", "unexpected": "bg-rose-100 text-rose-800 dark:bg-rose-950 dark:text-rose-300", "time": "bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300"} %}
+{% block title %}Model check of {{ check.spec }}.tla – OBGP Lab{% endblock %}
+{% block content %}
+{% if check.archived and not zenodo %}{% set upload_action, upload_name, upload_warning = "/model-checks/" ~ check.id ~ "/zenodo", "The model check", "Its specification and configurations become public on Zenodo." %}{% include "partials/zenodo-upload.html" %}{% endif %}
+{% set c = check %}
+<p class="mb-2 text-sm"><a href="/model-checks" class="muted hover:underline">← Model checks</a></p>
+{% call list_header(check.spec ~ ".tla", "#configs") %}
+  {% if check.state in ("running", "queued") %}
+  {% include "partials/check-progress.html" %}
+  <form method="post" action="/model-checks/{{ check.id }}/stop"><button class="btn btn-danger" data-confirm="{{ 'Cancel' if check.state == 'queued' else 'Stop' }} the model check?" data-confirm-text="The verdicts it has stay. Resume goes on with the rest.">{{ icon("close") }}{{ "Cancel" if check.state == "queued" else "Stop" }}</button></form>
+  {% else %}
+  {% if (check.ended.left or check.ended.time) and not check.archived %}
+  <form method="post" action="/model-checks/{{ check.id }}/resume" class="flex items-center gap-2">
+    {% if check.ended.time %}<label class="muted flex items-center gap-2 text-sm" data-tip="Configurations out of time run again with this many hours each. Empty keeps their verdict">Out of time again with<input type="number" name="hours" min="0.5" max="48" step="0.5" placeholder="h" class="input w-16 py-1.5 tabular-nums"></label>{% endif %}
+    <button class="btn btn-primary" data-tip="Queued again: the configurations without a verdict run">{{ icon("play") }}Resume</button>
+  </form>
+  {% endif %}
+  <form method="post" action="/model-checks/{{ check.id }}/rerun"><button class="btn" data-tip="A new check of the same files: every configuration from the start, the expected violations read anew">{{ icon("play") }}Run again</button></form>
+  {% if check.state == "done" %}{% set base, name, archived, warning = "/model-checks/" ~ check.id, "this model check", check.archived, "The specification and its configurations go with it, and an upload to Zenodo publishes them." %}{% include "partials/archive-actions.html" %}{% endif %}
+  {% if not check.archived %}<form method="post" action="/model-checks/{{ check.id }}/delete"><button class="btn btn-danger" data-confirm="Delete the model check?" data-confirm-text="Its files and TLC's output go with it.">{{ icon("delete") }}Delete</button></form>{% endif %}
+  {% endif %}
+{% endcall %}
+{{ problem(error) }}
+{{ problem(check.error) }}
+{% if check.error %}<p class="-mt-2 mb-4 text-sm"><a href="/model-checks/{{ check.id }}/log" target="_blank" class="muted hover:underline">The worker's log</a></p>{% endif %}
+<p class="muted mb-4 text-sm">{% if check.state != "done" %}{{ state_badge(check.state) }} {% elif check.archived %}<span class="tag tag-accent" data-tip="Frozen with a manifest of every file">archived</span> {% endif %}{{ check.ended.holds }} {{ "holds" if check.ended.holds == 1 else "hold" }}, {{ check.ended.expected }} violated as expected, {{ check.ended.unexpected }} unexpected, {{ check.ended.time }} out of time{% if check.ended.left %}, {{ check.ended.left }} left{% endif %}. Started {{ check.started | created }}{% if check.by %} by {{ check.by }}{% endif %}{% if check.workers %}, {{ check.workers }} workers, {{ (check.heap_mb / 1024) | round | int }} GiB heap{% endif %}.</p>
+<div class="card overflow-x-auto">
+  <table class="list" id="configs" data-groups="model-check" data-fixed>
+    <thead><tr><th>Configuration</th><th>Verdict</th><th class="num" data-tip="Distinct states TLC found">States</th><th class="num hidden sm:table-cell" data-tip="Depth of the complete state graph">Depth</th><th class="num hidden sm:table-cell">Time</th></tr></thead>
+    {% for g in groups %}{% call group_body(g.name, 5, g.rows | length, g.name) %}
+      {% for r in g.rows %}
+      <tr onclick="location.href = '{{ r.href }}'" data-item="{{ r.config }}" data-search="{{ r.config }} {{ words.get(r.outcome, '') }}">
+        <td class="w-full max-w-0"><a href="{{ r.href }}" class="block truncate font-mono text-sm">{{ r.label }}</a>
+          {% if r.expect or r.error %}<span class="item-note block truncate">{% if r.expect %}expects {{ r.expect }} violated{% endif %}{% if r.error and r.outcome == "unexpected" %}{{ ", " if r.expect }}{{ r.error }}{% endif %}</span>{% endif %}</td>
+        <td class="whitespace-nowrap">{% if r.current %}{{ state_badge("running") }}{% elif r.outcome %}<span class="inline-flex rounded-full px-2 py-0.5 text-xs font-medium {{ colors[r.outcome] }}">{{ words[r.outcome] }}</span>{% endif %}</td>
+        <td class="num muted">{{ "{:,}".format(r.states) if r.states is not none else "" }}</td>
+        <td class="num muted hidden sm:table-cell">{{ r.depth if r.depth is not none else "" }}</td>
+        <td class="num muted hidden whitespace-nowrap sm:table-cell">{{ r.seconds | duration if r.seconds is not none else "" }}</td>
+      </tr>
+      {% endfor %}
+    {% endcall %}{% endfor %}
+    {% call group_body("Files", 5, files | length, "Files") %}
+      {% for f in files %}<tr onclick="location.href = '/model-checks/{{ check.id }}/file?name={{ f | urlencode }}'"><td colspan="5"><a href="/model-checks/{{ check.id }}/file?name={{ f | urlencode }}" class="font-mono text-sm">{{ f }}</a></td></tr>{% endfor %}
+    {% endcall %}
+  </table>
+</div>
+<script src="{{ static('groups.js') }}"></script>
+{% endblock %}

@@ -1,0 +1,81 @@
+{% from "macros.html" import list_header, problem, state_badge, icon, icon_button %}
+{% call list_header("Model checks", "") %}
+  <form method="post" hidden data-picked><button class="btn btn-danger" data-confirm="Delete?" aria-label="Delete">{{ icon("delete") }}Delete <span data-count></span></button></form>
+  <button type="button" class="btn btn-primary" onclick="document.getElementById('new-check').showModal()" data-tip="TLC checks every configuration, one after another, in the lab's queue">{{ icon("add") }}New model check</button>
+{% endcall %}
+{{ problem(error) }}
+
+<dialog id="new-check" class="dialog max-w-xl">
+  <form method="post" action="/model-checks" enctype="multipart/form-data">
+    <div class="flex items-center justify-between px-5 pt-4 pb-3">
+      <h2 class="font-semibold">New model check</h2>
+      {{ icon_button("close", "Close", attrs="onclick=\"this.closest('dialog').close()\"", class="border-transparent shadow-none") }}
+    </div>
+    <p class="muted px-5 text-sm" data-tip="Configurations in cfg/ or beside the specification. A line \* expect: Inv violated marks the violation one should find. The files stay on this host.">A ZIP or .tla and .cfg files.</p>
+    <div class="flex flex-wrap items-center gap-2 border-t border-slate-900/5 px-5 py-4 mt-4 dark:border-white/10">
+      <label class="btn cursor-pointer">{{ icon("upload") }}<span data-file>Files</span>
+        <input type="file" name="files" multiple required accept=".zip,.tla,.cfg" class="sr-only" onchange="this.form.querySelector('[data-file]').textContent = this.files.length === 1 ? this.files[0].name : this.files.length + ' files'">
+      </label>
+      <input name="spec" value="MC" class="input w-28 py-1.5 font-mono" aria-label="Module" data-tip="The module TLC checks">
+      <input name="hours" type="number" min="0.5" max="48" step="0.5" value="4" class="input w-20 py-1.5 tabular-nums" aria-label="Hours per configuration" data-tip="Hours per configuration at most: then its verdict is out of time">
+      <button class="btn btn-primary ml-auto">Queue</button>
+    </div>
+  </form>
+</dialog>
+
+{% if not checks and not remote %}
+<p class="empty-state">No model checks yet.</p>
+{% else %}
+<div class="card overflow-x-auto">
+  <table class="list">
+    <thead><tr><th class="w-0 pr-0"><label class="hit inline-flex" data-tip="Pick every check that ended"><input type="checkbox" class="accent-uoft-700 dark:accent-uoft-400" aria-label="Pick every check that ended" data-pick-all></label></th><th>Check</th><th class="num hidden sm:table-cell" data-tip="Configurations that hold">Hold</th><th class="num hidden sm:table-cell" data-tip="Violations the configurations expect">Expected</th><th class="num hidden sm:table-cell" data-tip="Violations no configuration expects, errors, or a hold where a violation was expected">Unexpected</th><th class="num hidden sm:table-cell" data-tip="Out of time, not every state searched">Out of time</th><th class="num hidden sm:table-cell">Started</th><th></th></tr></thead>
+    <tbody>
+    {% for c in checks %}{% set e = c.ended %}
+      <tr onclick="location.href = '/model-checks/{{ c.id }}'">
+        <td class="w-0 pr-0" onclick="event.stopPropagation()">{% if c.state not in ("running", "queued") and not c.archived %}<label class="hit inline-flex"><input type="checkbox" class="accent-uoft-700 dark:accent-uoft-400" value="{{ c.id }}" aria-label="Pick this check" data-pick></label>{% endif %}</td>
+        <td class="w-full max-w-0 sm:min-w-72 sm:max-w-none"><a href="/model-checks/{{ c.id }}" class="block truncate font-medium">{{ c.spec }}.tla</a>
+          <span class="item-note block"><span class="sm:hidden">{% if e.unexpected %}<span class="font-semibold text-rose-700 dark:text-rose-300">{{ e.unexpected }} unexpected</span>, {% endif %}{{ e.holds }} {{ "holds" if e.holds == 1 else "hold" }}, {{ e.expected }} expected</span><span class="hidden sm:inline">{{ c.configs | length }} configurations, at most {{ c.hours | round(1) }} h each{% if c.by %}, started by {{ c.by }}{% endif %}</span></span></td>
+        <td class="num muted hidden sm:table-cell">{{ e.holds }}</td>
+        <td class="num muted hidden sm:table-cell">{{ e.expected }}</td>
+        <td class="num hidden sm:table-cell {{ 'font-semibold text-rose-700 dark:text-rose-300' if e.unexpected else 'muted' }}">{{ e.unexpected }}</td>
+        <td class="num muted hidden sm:table-cell">{{ e.time }}</td>
+        <td class="num muted hidden whitespace-nowrap sm:table-cell">{{ c.started | created }}</td>
+        <td class="w-0 pr-5 text-right whitespace-nowrap" onclick="event.stopPropagation()">
+          {% if c.state in ("running", "queued") %}<span class="inline-flex items-center gap-3">{% include "partials/check-progress.html" %}<form method="post" action="/model-checks/{{ c.id }}/stop" class="inline"><button class="btn btn-danger" data-confirm="{{ 'Cancel' if c.state == 'queued' else 'Stop' }} this check?" data-confirm-text="The verdicts it has stay.">{{ "Cancel" if c.state == "queued" else "Stop" }}</button></form></span>
+          {% elif c.state != "done" %}{{ state_badge(c.state) }}{% elif c.archived %}<span class="tag tag-accent" data-tip="Frozen with a manifest of every file">archived</span>{% endif %}
+        </td>
+      </tr>
+    {% endfor %}
+    {% for line in remote %}
+      <tr>
+        <td class="w-0 pr-0"></td>
+        <td class="w-full max-w-0 sm:min-w-72 sm:max-w-none"><span class="block truncate font-medium">Model check {{ line.name }}</span><span class="item-note block truncate">On Zenodo{{ ' sandbox' if line.use == 'sandbox' }}, DOI {{ line.doi }}</span></td>
+        <td class="hidden sm:table-cell"></td><td class="hidden sm:table-cell"></td><td class="hidden sm:table-cell"></td><td class="hidden sm:table-cell"></td><td class="hidden sm:table-cell"></td>
+        <td class="w-0 pr-5 text-right"><form method="post" action="/model-checks/fetch?name={{ line.name }}"><button class="btn" data-tip="Fetches it from Zenodo, every file checked against its manifest">Fetch</button></form></td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</div>
+<script>
+  // Picked checks are deleted together, as searches are.
+  (() => {
+    const form = document.querySelector("[data-picked]"), all = document.querySelector("[data-pick-all]");
+    const boxes = [...document.querySelectorAll("[data-pick]")];
+    const update = () => {
+      const ids = boxes.filter((b) => b.checked).map((b) => b.value);
+      form.hidden = !ids.length;
+      form.action = `/model-checks/delete?${ids.map((id) => `ids=${encodeURIComponent(id)}`).join("&")}`;
+      form.querySelector("[data-count]").textContent = ids.length;
+      const button = form.querySelector("button");
+      button.dataset.confirm = `Delete ${ids.length} check${ids.length === 1 ? "" : "s"}?`;
+      button.dataset.confirmText = "Their files and TLC's output go with them.";
+      all.checked = ids.length > 0 && ids.length === boxes.length;
+      all.indeterminate = ids.length > 0 && ids.length < boxes.length;
+    };
+    boxes.forEach((b) => (b.onchange = update));
+    all.onchange = () => { boxes.forEach((b) => (b.checked = all.checked)); update(); };
+    if (!boxes.length) all.disabled = true;
+  })();
+</script>
+{% endif %}

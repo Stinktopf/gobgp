@@ -233,3 +233,101 @@ def test_the_result_page_shows_how_far_an_archive_is_and_why_it_failed(client, m
     monkeypatch.setitem(archive.ARCHIVING, "ifip-networking-2026", {"done": 3, "total": 400, "error": "disk full"})
     page = client.get("/results/ifip-networking-2026").text
     assert "Archiving, " not in page and 'hx-get="/results/ifip-networking-2026/partials/header"' not in page
+
+
+# Searches of the simulator and model checks
+
+def _search(found: int = 2) -> str:
+    from lab import simulation
+    entry = {**simulation._new(3, 3, "", False, "agent", state="done"), "findings": [], "finished": "2026-12-21T10:00:00+00:00"}
+    simulation._write(entry)
+    return entry["id"]
+
+
+def _check() -> str:
+    from lab import tla
+    check_id = tla.start({"MC.tla": "---- MODULE MC ----\n====\n", "cfg/a.cfg": "SPECIFICATION Spec\n"})
+    tla._update(check_id, state="done", results={"cfg/a.cfg": {"verdict": "ok", "states": 3}}, finished="2026-12-21T10:00:00+00:00")
+    from lab.results import queue_file
+    queue_file().write_text("[]")
+    (tla.folder() / check_id / "meta").mkdir()
+    (tla.folder() / check_id / "meta" / "states.fp").write_text("x")  # TLC's states: never archived
+    return check_id
+
+
+@pytest.mark.parametrize("kind", ["search", "check"])
+def test_a_search_or_model_check_is_archived_packed_and_fetched_back_as_a_result_is(lab_files, monkeypatch, kind):
+    from lab import simulation, tla, zenodo
+    module = simulation if kind == "search" else tla
+    item_id = _search() if kind == "search" else _check()
+    with pytest.raises(ValueError, match="not archived"):
+        archive.pack_item(kind, item_id)
+    manifest = archive.freeze_item(kind, item_id)
+    assert archive.item_state(kind, item_id) == "archived" and manifest["kind"] == kind
+    assert not any(name.startswith("meta/") for name in manifest["files"])
+    with pytest.raises(ValueError, match="archived"):
+        module.delete(item_id)
+    with pytest.raises(ValueError, match="archived already"):
+        archive.freeze_item(kind, item_id)
+    listed = simulation.searches() if kind == "search" else tla.checks()
+    assert [x["id"] for x in listed] == [item_id] and listed[0]["archived"]  # the manifest beside it is no item of its own
+
+    drafted = []
+    monkeypatch.setattr(zenodo, "draft", lambda tar, title, description, keywords, use: drafted.append(tar.read_bytes()) or
+                        {"id": 7, "url": "https://sandbox/7", "use": use, "file": tar.name, "bytes": tar.stat().st_size, "sha256": archive.digest(tar)})
+    with pytest.raises(ValueError, match="confirmation"):
+        archive.zenodo_item(kind, item_id, "sandbox", "yes")
+    z = archive.zenodo_item(kind, item_id, "sandbox", "upload to sandbox")
+    with pytest.raises(ValueError, match="on Zenodo"):
+        archive.unfreeze_item(kind, item_id)
+    monkeypatch.setattr(zenodo, "status", lambda d, use: {"doi": "10.5072/zenodo.7", "submitted": True, "url": "https://sandbox/records/7"})
+    archive.zenodo_item(kind, item_id)
+    line = archive.item_entry(kind, item_id)
+    assert line["kind"] == kind and line["doi"] == "10.5072/zenodo.7" and z["file"] == f"{kind}-{item_id}.tar"
+
+    # Another lab fetches it from the index, every file checked.
+    blob = drafted[0]
+    import shutil
+    if kind == "search":
+        for p in simulation.folder().glob(f"{item_id}*"):
+            p.unlink()
+    else:
+        shutil.rmtree(tla.folder() / item_id)
+    monkeypatch.setattr(zenodo, "download", lambda line, to: to.write_bytes(blob))
+    assert archive.fetch_item(line) == item_id
+    assert archive.item_state(kind, item_id) == "archived" and archive.check_item(kind, item_id) == []
+    with pytest.raises(ValueError, match="already"):
+        archive.fetch_item(line)
+
+
+def test_an_archived_check_does_not_resume_and_an_unarchived_one_is_deleted(lab_files):
+    from lab import tla
+    check_id = _check()
+    archive.freeze_item("check", check_id)
+    with pytest.raises(ValueError, match="archived"):
+        tla.resume(check_id, hours=8)
+    archive.unfreeze_item("check", check_id)
+    assert tla.delete(check_id)["deleted"]
+
+
+def test_only_a_search_that_is_done_is_archived_and_results_keep_their_own_index_lines(lab_files):
+    from lab import results, simulation
+    entry = simulation._new(3, 3, "", False, None, state="queued")
+    simulation._write(entry)
+    with pytest.raises(ValueError, match="queued"):
+        archive.freeze_item("search", entry["id"])
+    results.INDEX.parent.mkdir(parents=True, exist_ok=True)
+    results.INDEX.write_text(json.dumps([{"name": "r1"}, {"kind": "search", "name": "1"}, {"kind": "check", "name": "2"}]))
+    assert [x["name"] for x in archive.items_index("result")] == ["r1"] and [x["name"] for x in archive.items_index("check")] == ["2"]
+
+
+def test_the_pages_archive_a_search_and_a_check(client, lab_files):
+    search_id, check_id = _search(), _check()
+    assert "Archive" in client.get("/simulation", params={"search": search_id}).text
+    client.post(f"/simulation/{search_id}/archive", follow_redirects=False)
+    client.post(f"/model-checks/{check_id}/archive", follow_redirects=False)
+    assert archive.item_state("search", search_id) == archive.item_state("check", check_id) == "archived"
+    page = client.get(f"/model-checks/{check_id}").text
+    assert "Upload to Zenodo" in page and "become public" in page and "Delete the model check?" not in page
+    client.post(f"/simulation/{search_id}/unarchive", follow_redirects=False)
+    assert archive.item_state("search", search_id) == "private"

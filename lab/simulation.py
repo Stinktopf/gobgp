@@ -263,10 +263,54 @@ def delete(search_id: str) -> dict:
     entry = search(search_id)
     if entry["state"] in ("running", "queued"):
         raise ValueError(f"Search {search_id} {'runs' if entry['state'] == 'running' else 'waits in the queue'}. Stop it first.")
+    if manifest_path(search_id).exists():
+        raise ValueError(f"Search {search_id} is archived. Unarchive it first.")
     _path(search_id).unlink(missing_ok=True)
     shutil.rmtree(folder() / search_id, ignore_errors=True)
     marks.forget("search", search_id)
     return {"deleted": search_id}
+
+
+# Archived, as results are, see archive.py: the search's file is what goes, its kept replays are made again.
+
+def manifest_path(search_id: str) -> Path:
+    return folder() / f"{_path(search_id).stem}.manifest.json"
+
+
+def zenodo_path(search_id: str) -> Path:
+    return folder() / f"{_path(search_id).stem}.zenodo.json"
+
+
+def exists(search_id: str) -> bool:
+    return _path(search_id).exists()
+
+
+def archived_files(search_id: str) -> dict[str, Path]:
+    return {"search.json": _path(search_id)}
+
+
+def archive_summary(search_id: str) -> dict:
+    """What a manifest tells of a search: how it searched and what it found. ValueError unless it is done."""
+    entry = search(search_id)
+    if entry["state"] != "done":
+        raise ValueError(f"Search {search_id} is {entry['state']}: only a search that is done is archived.")
+    return {**{k: entry.get(k) for k in ("started", "finished", "routers", "seeds", "family", "transient", "tables")},
+            "found": len(entry["findings"]), "problems": len(problems(entry))}
+
+
+def archive_title(search_id: str) -> tuple[str, str, list[str]]:
+    s = archive_summary(search_id)
+    families = s["family"] or "every policy family"
+    return (f"OBGP simulator search {search_id}",
+            f"Every connected network up to {s['routers']} routers, {families}, {s['seeds']} orders of messages each: "
+            f"{s['found']} findings, {s['problems']} problems.", ["BGP", "OBGP", "route oscillation", "simulation"])
+
+
+def place_archived(search_id: str, folder_in: Path) -> None:
+    """A search fetched from Zenodo, put where the lab keeps searches."""
+    folder().mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(folder_in / "search.json", _path(search_id))  # byte for byte, as its manifest says
+    shutil.copyfile(folder_in / "manifest.json", manifest_path(search_id))
 
 
 def stars(search_id: str) -> set[int]:
@@ -307,9 +351,12 @@ def searches() -> list[dict]:
     """Every kept search, the newest first, without its findings."""
     out = []
     for p in sorted(folder().glob("*.json"), reverse=True) if folder().exists() else []:
+        if not p.stem.isdigit():  # a manifest or Zenodo record beside an archived search
+            continue
         if summary := _summary(p):
             if summary.get("state") == "running" and _alive(summary) is not summary:  # its process ended: read it again
                 summary = _summary(p) or summary
+            summary["archived"] = manifest_path(summary["id"]).exists()
             out.append(summary)
     return out
 
@@ -340,6 +387,7 @@ def search(search_id: str) -> dict:
     rank = lambda e: (_order(KINDS, e["finding"]["kind"]), _order(MODES, e["finding"]["mode"]), e["instance"].get("family", ""),
                       e["instance"].get("routers", 0), len(e["instance"].get("links", [])))
     entry["findings"] = sorted(entry["findings"], key=rank)
+    entry["archived"] = manifest_path(search_id).exists()
     return entry
 
 

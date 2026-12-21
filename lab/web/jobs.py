@@ -12,13 +12,14 @@ Whether a result runs is told by the cluster lock, which its runner holds.
 import json
 import logging
 import os
+import shutil
 import signal
 import subprocess
 import sys
 import threading
 import time
 
-from .. import cluster, config, host, simulate, simulation
+from .. import cluster, config, host, simulate, simulation, tla
 from ..config import write_atomic
 from ..results import BOOT_WAIT_S, Dataset, pause_file, queue_file, queued
 
@@ -55,7 +56,7 @@ class Jobs:
 
     def results_queue(self) -> list[str]:
         """The queued results, without the searches and new answers of the simulator, which need no cluster."""
-        return [n for n in self.queue() if not n.startswith(("sim:", AGAIN))]
+        return [n for n in self.queue() if not n.startswith(("sim:", "tla:", AGAIN))]
 
     def _save(self, names: list[str]) -> None:
         queue_file().parent.mkdir(parents=True, exist_ok=True)
@@ -130,6 +131,8 @@ class Jobs:
             queue = self.queue()
             if name not in queue and f"sim:{name}" in queue:  # a search by its id, as start_simulation names it
                 name = f"sim:{name}"
+            if name not in queue and f"tla:{name}" in queue:  # a model check by its id, as start_model_check names it
+                name = f"tla:{name}"
             if name not in queue:
                 raise ValueError(f"{name} does not wait in the queue.")
             active = self.active()
@@ -178,6 +181,9 @@ class Jobs:
                 simulation.requeue(search["id"])  # it runs again from the start on resume, not counted as a death
                 simulation.kill_group(search.get("group"), search.get("group_born"))
                 os.kill(search["pid"], signal.SIGTERM)
+            elif (checking := tla.running()) and simulation.same_process(checking.get("pid"), checking.get("born")):
+                tla.requeue(checking["id"])  # it goes on with the configurations left on resume
+                tla.kill_running(checking)
             elif self.worker and self.worker.poll() is None:
                 self._terminate()  # started, but not yet running; it stays queued
 
@@ -237,6 +243,12 @@ class Jobs:
             except (LookupError, ValueError):
                 self._save([n for n in self.queue() if n != name])
             return
+        if name.startswith("tla:"):
+            try:
+                tla.stop(name[4:])
+            except (LookupError, ValueError):
+                self._save([n for n in self.queue() if n != name])
+            return
         with self.lock:
             self._save([n for n in self.queue() if n != name])
             dataset = Dataset.find(name)
@@ -290,7 +302,7 @@ class Jobs:
         gpu_waiting = self.gpu_wait_s() > 0
         # A search of the simulator holds the queue as a result does, also when started before a restart of the web server.
         # A worker that runs a result, or a result that holds the cluster: what active() looks at.
-        if cluster.holder() or (self.worker and self.worker.poll() is None) or simulation.running() or self.answering():
+        if cluster.holder() or (self.worker and self.worker.poll() is None) or simulation.running() or tla.running() or self.answering():
             return
         self._ended()
         if self.handing_over():  # the running result ended its run: the one put first starts. supervise holds the lock
@@ -324,6 +336,21 @@ class Jobs:
                 # A search needs no cluster, but no experiment may run beside it: it would disturb the measurement.
                 with open(simulation.folder() / f"{name[4:]}.log", "a") as out:  # the worker keeps its own copy
                     self.worker = subprocess.Popen([sys.executable, "-m", "lab.cli", "simulate", "resume", name[4:]],
+                                                   stdout=out, stderr=subprocess.STDOUT, start_new_session=True)
+                return
+            if name.startswith("tla:"):
+                try:
+                    state = tla.check(name[4:])["state"]
+                except LookupError:
+                    state = "gone"
+                if state not in ("queued", "running"):
+                    self._save([n for n in self.queue() if n != name])
+                    continue
+                # A model check needs no cluster, and no experiment runs beside it, as beside a search.
+                if shutil.which("docker") and not host.docker_running():  # it would fail on every configuration
+                    return
+                with open(tla.worker_log(name[4:]), "a") as out:
+                    self.worker = subprocess.Popen([sys.executable, "-m", "lab.cli", "tla", "resume", name[4:]],
                                                    stdout=out, stderr=subprocess.STDOUT, start_new_session=True)
                 return
             if cluster.manually_stopped():  # results wait for Start, searches before them need no cluster
@@ -378,6 +405,15 @@ class Jobs:
             # Only a worker that never took the search up: one that did is counted where it is found dead, a pause not at all.
             try:
                 simulation.died(worker.args[-1], f"the worker ended with code {worker.returncode} before it began", state="queued", pid=worker.pid)
+            except LookupError:
+                pass
+            return
+        if worker.args[-2] == "resume" and worker.args[-3] == "tla":  # ended by a signal, as on a pause: it stays queued
+            # A model check whose worker died before it began: failed, else the queue would start it again and again.
+            try:
+                taken = tla.check(worker.args[-1])
+                if worker.returncode > 0 and taken["state"] == "queued" and taken.get("pid") != worker.pid:  # never took it up
+                    tla._update(worker.args[-1], state="failed", error=f"the worker ended with code {worker.returncode} before it began")
             except LookupError:
                 pass
             return

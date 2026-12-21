@@ -30,6 +30,8 @@ decision code: simulation_searches lists its searches, simulation_search the fin
 simulation_case plays a finding step by step, a page at a time, predict plays one topology and scenario of
 the lab, start_simulation starts a search,
 stop_simulation stops it and simulation_to_lab makes a finding an experiment to start.
+start_model_check checks a TLA+ specification with TLC in the queue, model_checks and model_check
+tell the verdicts, model_check_log the end of TLC's output.
 marks reads the stars and notes people and agents left on results, searches and cases, star and add_note set them.
 predict_again judges a result that does not run against a new answer of the simulator,
 agreement sets simulator and lab side by side per cell, on rest and on deviations at rest: only never, sometimes and always compare.
@@ -59,7 +61,8 @@ def server(control: bool) -> MCPServer:
     for fn in (agent.status, agent.version, agent.experiments, agent.results, agent.result, agent.metrics, agent.summary,
                agent.runs, agent.profile, agent.speed, agent.run_events, agent.run_samples, agent.run_forwarding, agent.paired, agent.primary, agent.agreement, agent.problems,
                agent.log, agent.topologies, agent.scenarios, agent.vocabulary,
-               agent.simulation_searches, agent.simulation_search, agent.simulation_case, agent.download):
+               agent.simulation_searches, agent.simulation_search, agent.simulation_case, agent.download,
+               agent.model_checks, agent.model_check, agent.model_check_log, agent.model_check_file):
         s.tool(annotations=READ)(with_reasons(fn))
     s.tool(name="marks", annotations=READ)(with_reasons(agent.marks_of))
     s.tool(name="host", annotations=READ)(with_reasons(agent.host_load))
@@ -71,12 +74,14 @@ def server(control: bool) -> MCPServer:
                          ("pause_queue", agent.pause), ("resume_queue", agent.unpause), ("run_next", agent.run_next), ("update_lab", agent.update_lab),
                          ("save_experiment", agent.save_experiment), ("save_scenario", agent.save_scenario),
                          ("start_simulation", agent.start_simulation), ("stop_simulation", agent.stop_simulation),
+                         ("start_model_check", agent.start_model_check), ("stop_model_check", agent.stop_model_check),
+                         ("resume_model_check", agent.resume_model_check), ("rerun_model_check", agent.rerun_model_check),
                          ("simulation_to_lab", agent.simulation_to_lab), ("predict_again", agent.predict_again),
                          ("fetch_result", agent.fetch_result),
                          ("star", agent.star), ("add_note", agent.add_note), ("edit_note", agent.edit_note)):
             s.tool(name=name, annotations=CONTROL)(with_reasons(fn))
         s.tool(annotations=CONTROL)(with_reasons(agent.predict))  # changes nothing, but takes CPU: no approval, refused beside a result
-        for fn in (agent.delete_experiment, agent.delete_scenario, agent.delete_note):
+        for fn in (agent.delete_experiment, agent.delete_scenario, agent.delete_note, agent.delete_model_check):
             s.tool(annotations=DELETE)(with_reasons(fn))
     return s
 

@@ -410,7 +410,7 @@ def results(request: Request, show: str = "all", error: str = ""):
     used = {state: sum(sizes[d.name] for d in every + older if d.state == state) for state in ("private", "archived", "legacy")}
     pick = lambda datasets: [d for d in datasets if show in ("all", d.state)]
     names = {d.name for d in every + older}
-    remote = [line for line in archive.index() if line["name"] not in names] if show in ("all", "archived") else []
+    remote = [line for line in archive.items_index("result") if line["name"] not in names] if show in ("all", "archived") else []
     verdicts = {d.name: known_verdict(d) for d in every}
     starred = marks.starred("result")
     every = sorted(every, key=lambda d: d.name not in starred)  # starred first, each part in its order
@@ -675,7 +675,7 @@ async def result_zenodo(name: str, use: str = Form(""), confirm: str = Form(""))
 @router.post("/results/fetch/{name}")
 async def result_fetch(name: str):
     """Fetches an archived result of the index from Zenodo."""
-    line = next((line for line in archive.index() if line["name"] == name), None)
+    line = next((line for line in archive.items_index("result") if line["name"] == name), None)
     try:
         if not line:
             raise ValueError(f"{name} is not in the index of archived results")

@@ -9,6 +9,8 @@ from contextlib import asynccontextmanager
 from urllib.parse import urlencode, urlsplit
 
 from fastapi import FastAPI, Request
+from fastapi.encoders import jsonable_encoder
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
@@ -96,6 +98,15 @@ def create_app() -> FastAPI:
             return JSONResponse({"detail": error.detail}, status_code=error.status_code)
         page = render(request, "error.html", status=error.status_code, detail=error.detail, nav="")
         page.status_code = error.status_code
+        return page
+    @app.exception_handler(RequestValidationError)
+    async def invalid(request: Request, error: RequestValidationError):
+        # A form or link without what it needs: a page that says what, not the raw answer of FastAPI.
+        if "text/html" not in request.headers.get("accept", "") or request.headers.get("HX-Request"):
+            return JSONResponse({"detail": jsonable_encoder(error.errors())}, status_code=422)
+        what = ", ".join(sorted({str(e["loc"][-1]) for e in error.errors() if e.get("loc")}))
+        page = render(request, "error.html", status=422, detail=f"The request lacks or has a wrong {what}." if what else "The request is not valid.", nav="")
+        page.status_code = 422
         return page
     @app.get("/healthz")
     def healthz():

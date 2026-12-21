@@ -799,7 +799,7 @@ def _go(arguments: list[str], cpus: int = 1) -> list[str]:
     cache.mkdir(parents=True, exist_ok=True)
     _record_image()
     return ["docker", "run", "--rm", "-i", "--label", "obgp-lab", *_lab_cpus(cpus), "-v", f"{ROOT}:/src", "-v", f"{cache}:/go", "-w", "/src",
-            "-e", "GOFLAGS=-buildvcs=false", "-e", "CGO_ENABLED=0", "-u", f"{os.getuid()}:{os.getgid()}", "-e", "HOME=/tmp", LAB_GO_IMAGE,
+            "-e", "GOFLAGS=-buildvcs=false", "-e", "CGO_ENABLED=0", "-e", "OBGP_LAB_OWN=1", "-u", f"{os.getuid()}:{os.getgid()}", "-e", "HOME=/tmp", LAB_GO_IMAGE,
             "nice", "-n", "19", "go", *arguments]
 
 

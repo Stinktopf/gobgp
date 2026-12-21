@@ -1,0 +1,14 @@
+{# Archive, unarchive and Zenodo of a search or model check: base (its address), name, archived, zenodo, index_entry, warning. #}
+{% set z = zenodo or {} %}
+{% if not archived %}
+<form method="post" action="{{ base }}/archive"><button class="btn" data-tip="Freezes it for Zenodo" data-confirm="Archive {{ name }}?" data-confirm-text="A manifest lists every file with its digest. It cannot be deleted until it is unarchived.{{ ' ' ~ warning if warning }}" data-confirm-safe>Archive</button></form>
+{% elif not z %}
+<form method="post" action="{{ base }}/unarchive"><button class="btn" data-tip="Private again, as long as it is not on Zenodo">Unarchive</button></form>
+<button type="button" class="btn" onclick="document.getElementById('upload').showModal()">Upload to Zenodo</button>
+{% elif z.doi %}
+<a href="https://doi.org/{{ z.doi }}" class="btn" data-tip="Published on Zenodo{{ ' sandbox' if z.use == 'sandbox' }}">DOI {{ z.doi }}</a>
+{% if index_entry %}<code id="index-entry" hidden>{{ index_entry | tojson }}</code><button type="button" class="btn" data-copy="#index-entry" data-tip="Its line for results/archived.json, so that every lab offers it">Copy index entry</button>{% endif %}
+{% else %}
+<a href="{{ z.url }}" class="btn" data-tip="Complete and publish it on Zenodo{{ ' sandbox' if z.use == 'sandbox' }}">Zenodo draft</a>
+<form method="post" action="{{ base }}/zenodo"><button class="btn" data-tip="Asks Zenodo whether it was published">Fetch DOI</button></form>
+{% endif %}

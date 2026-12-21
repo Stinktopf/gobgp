@@ -21,11 +21,12 @@ GoBGP fork with OBGP (oscillation-free BGP) and a lab that measures it.
     `web/groups.py` groups of the main views, moves kept in the settings
   - `scenario.py` steps, `topology.py`, `modes.py`, `forwarding.py` forwarding and valley-free checks as the simulator's, `simulate.py` lab and simulator in each other's terms,
     `simulation.py` searches of the Simulation area in the lab's queue, their problems, and cases played in the lab (`sim-<search>-<case>`, git-ignored)
+  - `tla.py` model checks with TLC in the lab's queue, of a specification an agent sends, kept under the settings, never in a result
   - `config.py` experiments and settings, `analysis.py` metrics (bump `VERSION` when they change), `results.py`, `estimate.py`, `calibration.py`
   - `profile.py` CPU profiles of a run, `web/routes/performance.py` the Benchmark area
   - `problems.py` which runs failed and why, the properties every run is checked for, judged against the simulator's predictions a result keeps (docs/evaluation.md, Problems), `web/agent.py` what agents read and do, `web/tokens.py`, `web/approvals.py` changes that wait for a person, `web/mcp_server.py` MCP, `web/routes/api.py` API
   - `legacy.py`: imports the paper's runs into `results/public/ifip-networking-2026`, run once, the only result in the state legacy
-  - `archive.py` archived results: frozen with a manifest, packed for Zenodo, fetched back from the index `results/archived.json`, `zenodo.py` its API
+  - `archive.py` archived results, searches and model checks: frozen with a manifest, packed for Zenodo, fetched back from the index `results/archived.json`, `zenodo.py` its API
   - `caida.py`, `prefixes.py`, `mrt.py`, `rib.py`, `sndlib.py`: Internet data
   - `generate.py`: generated topologies (Erdős–Rényi, Watts–Strogatz, Barabási–Albert, Waxman, Elmokashfi)
   - `marks.py` stars and notes on results, searches, cases and pages, `web/context.py` what every page and the dock get

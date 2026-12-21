@@ -1,4 +1,4 @@
-"""Archiving a result: frozen in a compact form, with a manifest that tells
+"""Archiving a result, a search of the simulator or a model check: frozen in a compact form, with a manifest that tells
 what it is and lets anyone check every file, packed as one archive for
 Zenodo (see zenodo.py) and fetched back from there.
 
@@ -220,3 +220,170 @@ def fetch(line: dict) -> Dataset:
     dataset.set_zenodo({"id": line["record"], "use": line["use"], "doi": line["doi"], "file": line["file"],
                         "bytes": line["bytes"], "sha256": line["sha256"], "url": zenodo.record_url(line)})
     return dataset
+
+
+# Searches of the simulator and model checks: archived as results are, frozen with a manifest,
+# packed for Zenodo and fetched back, each kind kept where the lab keeps it.
+
+KINDS = ("search", "check")
+
+
+def _kind(kind: str):
+    """The module that keeps a kind of item: its paths, its entry and whether it ended."""
+    from . import simulation, tla
+    if kind not in KINDS:
+        raise ValueError(f"No kind {kind}: search or check.")
+    return simulation if kind == "search" else tla
+
+
+def item_files(kind: str, item_id: str) -> dict[str, Path]:
+    """What an archive of the item holds, by its name in the archive."""
+    return _kind(kind).archived_files(item_id)
+
+
+def item_state(kind: str, item_id: str) -> str:
+    return "archived" if _kind(kind).manifest_path(item_id).exists() else "private"
+
+
+def item_zenodo(kind: str, item_id: str) -> dict:
+    try:
+        return json.loads(_kind(kind).zenodo_path(item_id).read_text())
+    except (OSError, ValueError):
+        return {}
+
+
+def freeze_item(kind: str, item_id: str) -> dict:
+    """Archives a search or model check that is done: a manifest of what it is and the digest of every file."""
+    module = _kind(kind)
+    entry = module.archive_summary(item_id)  # LookupError for none, ValueError while it runs
+    if item_state(kind, item_id) == "archived":
+        raise ValueError(f"{kind.capitalize()} {item_id} is archived already.")
+    manifest = {"kind": kind, "name": item_id, "archived": datetime.now(UTC).isoformat(timespec="seconds"),
+                "summary": entry, "files": {name: {"bytes": p.stat().st_size, "sha256": digest(p)}
+                                            for name, p in sorted(item_files(kind, item_id).items())}}
+    manifest["bytes"] = sum(f["bytes"] for f in manifest["files"].values())
+    write_atomic(module.manifest_path(item_id), json.dumps(manifest, indent=1))
+    return manifest
+
+
+def unfreeze_item(kind: str, item_id: str) -> None:
+    """Private again, as long as it is not on Zenodo."""
+    if item_state(kind, item_id) != "archived":
+        raise ValueError(f"{kind.capitalize()} {item_id} is not archived.")
+    if item_zenodo(kind, item_id):
+        raise ValueError(f"{kind.capitalize()} {item_id} is on Zenodo and stays archived.")
+    _kind(kind).manifest_path(item_id).unlink()
+
+
+def _check_files(folder: Path, manifest: dict) -> list[str]:
+    out = []
+    for name, f in manifest["files"].items():
+        path = folder / name
+        if not path.is_file():
+            out.append(f"{name} is missing")
+        elif path.stat().st_size != f["bytes"] or digest(path) != f["sha256"]:
+            out.append(f"{name} changed")
+    held = {str(p.relative_to(folder)) for p in folder.rglob("*") if p.is_file() and p.name != MANIFEST}
+    return out + [f"{name} was added" for name in sorted(held - manifest["files"].keys())]
+
+
+def check_item(kind: str, item_id: str) -> list[str]:
+    """The files of an archived item that differ from its manifest or are missing."""
+    manifest = json.loads(_kind(kind).manifest_path(item_id).read_text())
+    files = item_files(kind, item_id)
+    out = []
+    for name, f in manifest["files"].items():
+        path = files.get(name)
+        if not path or not path.is_file():
+            out.append(f"{name} is missing")
+        elif path.stat().st_size != f["bytes"] or digest(path) != f["sha256"]:
+            out.append(f"{name} changed")
+    return out + [f"{name} was added" for name in sorted(files.keys() - manifest["files"].keys())]
+
+
+def pack_item(kind: str, item_id: str) -> Path:
+    """The archived item as one tar file, its manifest beside its files, for an upload."""
+    if item_state(kind, item_id) != "archived":
+        raise ValueError(f"{kind.capitalize()} {item_id} is not archived.")
+    if problems := check_item(kind, item_id):
+        raise ValueError(f"{kind.capitalize()} {item_id} no longer matches its manifest: {', '.join(problems[:3])}")
+    top = f"{kind}-{item_id}"
+    out = archives() / f"{top}.tar"
+    with tarfile.open(out, "w") as tar:
+        for name, path in sorted(item_files(kind, item_id).items()):
+            tar.add(path, arcname=f"{top}/{name}")
+        tar.add(_kind(kind).manifest_path(item_id), arcname=f"{top}/{MANIFEST}")
+    return out
+
+
+def item_entry(kind: str, item_id: str) -> dict | None:
+    """The line of the index for an archived item, once Zenodo published it."""
+    z = item_zenodo(kind, item_id)
+    if not z.get("doi"):
+        return None
+    return {"kind": kind, "name": item_id, "doi": z["doi"], "use": z["use"], "record": z["id"],
+            "file": z["file"], "bytes": z["bytes"], "sha256": z["sha256"]}
+
+
+def items_index(kind: str) -> list[dict]:
+    """The archived items of a kind on Zenodo the repository lists. Lines without a kind are results."""
+    return [line for line in index() if line.get("kind", "result") == kind]
+
+
+def zenodo_item(kind: str, item_id: str, use: str = "", confirm: str = "") -> dict:
+    """Uploads an archived item as a draft to Zenodo, confirmed by typing "upload to sandbox" or "upload to zenodo",
+    or, after one, asks Zenodo whether it was published and keeps its DOI. The record it keeps."""
+    from . import zenodo
+
+    module = _kind(kind)
+    if item_state(kind, item_id) != "archived":
+        raise ValueError(f"{kind.capitalize()} {item_id} is not archived.")
+    if (z := item_zenodo(kind, item_id)) and not z.get("doi"):
+        found = zenodo.status(z["id"], z["use"])
+        if not found["doi"] or not found["submitted"]:
+            raise ValueError("Zenodo has not published it yet: complete and publish the draft there, then fetch the DOI.")
+        z = {**z, **{k: found[k] for k in ("doi", "url") if found.get(k)}}
+    elif not z:
+        if confirm.strip().lower() != {"sandbox": "upload to sandbox", "real": "upload to zenodo"}.get(use):
+            raise ValueError("Not uploaded: the confirmation did not match.")
+        tar = pack_item(kind, item_id)
+        title, description, keywords = module.archive_title(item_id)
+        try:
+            z = zenodo.draft(tar, title, description, keywords, use)
+        finally:
+            tar.unlink(missing_ok=True)  # Zenodo has it, or it is packed again
+    else:
+        return z
+    write_atomic(module.zenodo_path(item_id), json.dumps(z, indent=2))
+    return z
+
+
+def fetch_item(line: dict) -> str:
+    """An archived search or model check of the index from Zenodo: the archive checked against the index,
+    every file against the manifest, then placed where the lab keeps its kind. Its id."""
+    from . import zenodo
+
+    kind, item_id = line["kind"], line["name"]
+    module, top = _kind(kind), f"{kind}-{item_id}"
+    if module.exists(item_id):
+        raise ValueError(f"{kind.capitalize()} {item_id} is in this lab already.")
+    with tempfile.TemporaryDirectory(dir=archives()) as tmp:
+        tar = Path(tmp) / line["file"]
+        zenodo.download(line, tar)
+        with tarfile.open(tar) as t:
+            if {m.name.split("/", 1)[0] for m in t.getmembers()} != {top}:
+                raise ValueError(f"{line['file']} does not hold {top} alone")
+            t.extractall(tmp, filter="data")
+        folder = Path(tmp) / top
+        if not (folder / MANIFEST).is_file():
+            raise ValueError(f"{top} on Zenodo has no manifest")
+        manifest = json.loads((folder / MANIFEST).read_text())
+        if manifest.get("kind") != kind or manifest.get("name") != item_id:
+            raise ValueError(f"{top} on Zenodo holds another item")
+        if problems := _check_files(folder, manifest):
+            raise ValueError(f"{top} on Zenodo does not match its manifest: {', '.join(problems[:3])}")
+        module.place_archived(item_id, folder)
+    write_atomic(module.zenodo_path(item_id), json.dumps(
+        {"id": line["record"], "use": line["use"], "doi": line["doi"], "file": line["file"], "bytes": line["bytes"],
+         "sha256": line["sha256"], "url": zenodo.record_url(line)}, indent=2))
+    return item_id

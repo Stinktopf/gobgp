@@ -103,3 +103,7 @@ under `results/public`, and no other result gets that state.
   into the settings under Zenodo.
 - **Index:** `results/archived.json` lists the archived results on Zenodo. Every lab lists those it does not
   hold and can fetch one, checked against the index and its manifest, without a token.
+- **Searches and model checks:** a search or model check that is done is archived the same way, on its page.
+  Its manifest lists what it searched or checked, how it ended and the SHA-256 of every file. A model check takes
+  its specification and configurations with it, TLC's states stay out. Archived, neither is deleted nor resumed.
+  Their lines in the index carry `"kind": "search"` or `"kind": "check"`, and the Simulation and Model pages fetch them.

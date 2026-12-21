@@ -365,6 +365,25 @@ def search_ended(entry: dict) -> None:
     send(embed, mention=state == "failed")
 
 
+def check_ended(entry: dict) -> None:
+    """Tells how a model check ended: how many configurations held, failed or ran out of time."""
+    if not load().get("discord"):
+        return
+    from . import tla
+
+    state = entry.get("state")
+    color = {"done": COLORS["finished"], "failed": COLORS["failed"], "stopped": COLORS["stopped"]}.get(state)
+    if color is None:
+        return
+    ended = tla.summary(entry)
+    words = {"holds": "hold", "expected": "violated as expected", "unexpected": "unexpected", "time": "out of time", "left": "left"}
+    text = ", ".join(f"{n} {'holds' if k == 'holds' and n == 1 else words[k]}" for k, n in ended.items() if n) if state == "done" else entry.get("error") or "stopped by hand"
+    embed = {"title": f"Model check {state}", "color": color, "description": text[:4000]}
+    if lab := load().get("lab"):
+        embed["url"] = f"{lab.rstrip('/')}/model-checks/{entry['id']}"
+    send(embed, mention=state == "failed" or bool(ended.get("unexpected")))
+
+
 def _statuses(dataset) -> str | None:
     """How the runs ended, as the run grid marks them, only what occurred and went other than planned."""
     from . import analysis

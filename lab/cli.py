@@ -59,6 +59,13 @@ def main() -> None:
     p.add_argument("--parallel", type=int, default=4, help="fuzz: cores, few on a shared server")
     p.set_defaults(func=cmd_simulate)
 
+    p = sub.add_parser("tla", help="model checks with TLC: start one from a folder, list them, or resume one, the worker the queue starts")
+    p.add_argument("action", choices=["start", "ls", "resume"])
+    p.add_argument("target", nargs="?", help="start: the folder with the specification and cfg/, resume: the check")
+    p.add_argument("--spec", default="MC", help="start: the module TLC checks")
+    p.add_argument("--hours", type=float, default=4, help="start: at most this long per configuration")
+    p.set_defaults(func=cmd_tla)
+
     p = sub.add_parser("resume", help="resume a result")
     p.add_argument("dataset", metavar="result")
     p.set_defaults(func=cmd_resume)
@@ -625,6 +632,27 @@ def cmd_check(args) -> int:
         ok = False
         print("root     minikube refuses to run the docker driver as root. Use a regular user in the docker group.")
     return 0 if ok else 1
+
+
+def cmd_tla(args) -> int:
+    from . import tla
+
+    if args.action == "resume":
+        entry = tla.execute(args.target)
+        notify.check_ended(entry)
+        return 0 if entry["state"] in ("done", "queued", "stopped") else 1  # queued: paused, stopped: by a person
+    if args.action == "ls":
+        for c in tla.checks():
+            print(f"{c['id']}  {c['state']:8} {c['spec']}  {tla.summary(c)}")
+        return 0
+    folder = Path(args.target or ".")
+    files = {str(f.relative_to(folder)): f.read_text() for f in [*folder.glob("*.tla"), *folder.glob("*.cfg"), *folder.glob("cfg/*.cfg")]}
+    try:
+        print(tla.start(files, args.spec, None, args.hours, by="command line"))
+    except ValueError as e:
+        print(e, file=sys.stderr)
+        return 2
+    return 0
 
 
 def cmd_simulate(args) -> int:

@@ -412,7 +412,7 @@ def main(argv=None) -> int:
                         cluster.set_manually_stopped(False)
                         for item in kept:
                             ui.warning(f"Kept {item}")
-                        ui.info("Repository, results and simulator searches kept." if not args.purge else "Repository and public results kept.")
+                        ui.info("Repository, results, simulator searches and model checks kept." if not args.purge else "Repository and public results kept.")
                         if kept:
                             ui.warning("Some installation changes could not safely be removed. Their inventory is retained.")
                             return 1

@@ -143,7 +143,7 @@ def test_a_check_page_shows_verdicts_output_and_files(client, lab_files):
     assert "The longest path from a start" in page and "every state in every order" in client.get("/model-checks").text
     assert "State 1" in client.get(f"/model-checks/{check_id}/log", params={"config": "cfg/a.cfg"}).text
     config = client.get(f"/model-checks/{check_id}/config", params={"name": "cfg/a.cfg"}).text
-    assert "State 1" in config and "true in every state" in config and "goes on forever" not in config
+    assert "State 1" in config and "X is violated" in config and "ends in a state where it is false" in config
     assert "MODULE MC" in client.get(f"/model-checks/{check_id}/file", params={"name": "MC.tla"}).text
     assert client.get(f"/model-checks/{check_id}/file", params={"name": "../x"}).status_code == 404
     assert f"/model-checks/{check_id}" in client.get("/simulation", params={"tab": "checks"}).text
@@ -270,7 +270,7 @@ def test_a_configuration_reads_one_item_a_line_and_files_open_in_the_lab(client,
     assert tla.readable(cfg) == "SPECIFICATION Spec\nCONSTANTS\n  Routers={1,2}\n  Links<-x_Links\nINVARIANTS\n  A\n  B"
     check_id = tla.start({**SPEC, "cfg/a.cfg": cfg})
     page = client.get(f"/model-checks/{check_id}/config", params={"name": "cfg/a.cfg"}).text
-    assert "  Links&lt;-x_Links" in page and 'data-folded="output"' in page
+    assert "  Links&lt;-x_Links" in page and 'data-folded="output,config"' in page
     assert "Download" in client.get(f"/model-checks/{check_id}/file", params={"name": "MC.tla"}).text
     assert client.get(f"/model-checks/{check_id}/file", params={"name": "MC.tla", "raw": 1}).text == SPEC["MC.tla"]
 
@@ -419,3 +419,7 @@ def test_a_counterexample_plays_on_the_simulators_map(client, lab_files, monkeyp
     assert got["mode"] == "obgp-rp" and got["inst"]["order"][1] == {"kind": "deliver", "from": 1, "to": 2} and "names" not in got["inst"]
     assert played["verdict"]["agree"] and played["verdict"]["label"] == "Model and code agree"
     assert "data-trace=" in client.get(f"/model-checks/{check_id}/play?name={cfg}").text
+    seq = tla.sequence(check_id, cfg)
+    assert seq["names"] == ["1", "2", "3"] and [x["label"] for x in seq["steps"]] == ["1", "2→1"]
+    assert seq["end"] == "ReachAtRest is false here"
+    assert "data-seq=" in client.get(f"/model-checks/{check_id}/config?name={cfg}").text

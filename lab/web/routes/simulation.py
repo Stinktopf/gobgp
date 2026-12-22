@@ -201,13 +201,36 @@ def model_check_config(request: Request, check_id: str, name: str):
     live = name == entry.get("current") and entry["state"] == "running"
     if request.headers.get("HX-Request") and not live:  # the polled page: TLC ended, the whole page with the verdict
         return Response(headers={"HX-Refresh": "true"})
-    verdict = {"holds": "Holds", "expected": "Violated as expected", "unexpected": "Unexpected", "time": "Out of time",
-               None: "Runs" if live else "No verdict yet"}[outcome]
+    verdict = {"holds": "Holds", "expected": "Violated as expected", "unexpected": "Violated" if entry.get("source") else "Unexpected",
+               "time": "Out of time", None: "Runs" if live else "No verdict yet"}[outcome]
     return render(request, "model-check-config.html", nav="model-checks", check=entry, config=name, expect=expect, outcome=outcome, live=live,
                   verdict=verdict, result={"states": None, "depth": None, "seconds": None, "error": None, **result},
                   label=name.removeprefix("cfg/").removesuffix(".cfg"), log=(log := tla.log(check_id, name, 4000)), trace=tla.trace(log),
                   cfg=tla.readable(tla.file_text(check_id, name)) if name in tla.files(check_id) else "", network=tla.network(check_id, name),
-                  playable=tla.playable(check_id, name) is None)
+                  playable=tla.playable(check_id, name) is None, sequence=tla.sequence(check_id, name) if outcome in ("expected", "unexpected") else None,
+                  headline=_headline(outcome, result, live), why=_why(outcome, result, expect, len(tla.trace(log)) if outcome in ("expected", "unexpected") else 0))
+
+
+def _headline(outcome: str | None, result: dict, live: bool) -> str:
+    """What happened to a configuration, as the page's title says it."""
+    if outcome in ("expected", "unexpected"):
+        broken = _violated(result.get("error") or "")
+        return f"{broken[0].upper()}{broken[1:]} is violated" if broken else "Violated"
+    return {"holds": "Holds in every order", "time": "Out of time"}.get(outcome, "Runs" if live else "No verdict yet")
+
+
+def _why(outcome: str | None, result: dict, expect: str | None, states: int) -> str:
+    """The grey line under the title: why the verdict says what it says."""
+    n = f"{result['states']:,}" if result.get("states") is not None else "its"
+    if outcome == "holds":
+        return f"TLC searched all {n} states this configuration reaches, in every order of messages."
+    if outcome == "time":
+        return f"TLC ran out of its hours after {n} states, so not every order is searched."
+    if outcome in ("expected", "unexpected") and states:
+        temporal = "emporal" in (result.get("error") or "")
+        how = "goes on forever without meeting it" if temporal else "ends in a state where it is false"
+        return f"TLC found a behavior of {states} states that {how}{', as the configuration expects' if outcome == 'expected' else ''}."
+    return ""
 
 
 @router.get("/model-checks/{check_id}/play", response_class=HTMLResponse)
@@ -226,7 +249,8 @@ def model_play(request: Request, check_id: str, name: str = ""):
     inst = {k: v for k, v in net.items() if k != "numbers"}
     return render(request, "model-play.html", nav="model-checks", check=entry, config=name, mode=tla.MODE.search(text)[1],
                   label=name.removeprefix("cfg/").removesuffix(".cfg"), names=net.get("names") or [],
-                  example={"instance": inst, "finding": {"kind": "model", "mode": tla.MODE.search(text)[1], "detail": ""}})
+                  example={"instance": inst, "finding": {"kind": "model", "mode": tla.MODE.search(text)[1], "detail": ""}},
+                  sequence=tla.sequence(check_id, name))
 
 
 @router.get("/model-checks/{check_id}/play/trace")

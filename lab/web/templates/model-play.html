@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% from "macros.html" import icon %}
 {% block title %}{{ label }} in the simulator – OBGP Lab{% endblock %}
-{% block head %}<script src="{{ static('sim-map.js') }}" defer></script><script src="{{ static('simulation.js') }}" defer></script>{% endblock %}
+{% block head %}<script src="{{ static('sim-map.js') }}" defer></script><script src="{{ static('simulation.js') }}" defer></script><script src="{{ static('seq.js') }}" defer></script>{% endblock %}
 {% block content %}
 <p class="mb-2 text-sm"><a href="/model-checks/{{ check.id }}/config?name={{ config | urlencode }}" class="muted hover:underline">← {{ label }}</a></p>
 <h1 class="mb-2 text-2xl font-semibold tracking-tight">The counterexample in GoBGP's code</h1>
@@ -43,6 +43,7 @@
 
   {# Below: the network and its policies. #}
 </div>
+{% if sequence %}<div class="card mt-4 overflow-x-auto p-4"><p class="label mb-2">The steps in the model</p><div data-seq="{{ sequence | tojson | forceescape }}"></div></div>{% endif %}
 <p class="muted mt-3 text-xs">TLC's order of messages, played by the simulator with GoBGP's decision code.</p>
 <script type="application/json" id="pure-modes">{{ pure_modes | tojson }}</script>
 <script type="application/json" id="sim-example">{{ example | tojson }}</script>

@@ -5,33 +5,32 @@
 <script src="{{ static('cytoscape.min.js') }}" defer></script>
 <script src="{{ static('graph.js') }}" defer></script>
 <script src="{{ static('tla-networks.js') }}" defer></script>
-{% endif %}{% endblock %}
+{% endif %}<script src="{{ static('seq.js') }}" defer></script>{% endblock %}
 {% block content %}
 <p class="mb-2 text-sm"><a href="/model-checks/{{ check.id }}" class="muted hover:underline">← {{ check.spec }}.tla</a></p>
-<div class="mb-2 flex flex-wrap items-center gap-3"><h1 class="mr-auto font-mono text-xl font-semibold break-all">{{ label }}</h1>
-{% if playable %}<a href="/model-checks/{{ check.id }}/play?name={{ config | urlencode }}" class="btn" data-tip="TLC's order of messages, played with GoBGP's decision code on the simulator's map">Play in the simulator</a>{% endif %}</div>
-<p class="muted mb-4 text-sm" id="config-verdict"{% if live %} hx-get="/model-checks/{{ check.id }}/config?name={{ config | urlencode }}" hx-trigger="every 10s" hx-select="#config-verdict" hx-swap="outerHTML"{% endif %}>{{ verdict }}{% if result.states is not none %}, {{ "{:,}".format(result.states) }} states{% endif %}{% if result.depth is not none %}, depth {{ result.depth }}{% endif %}{% if result.seconds is not none %}, {{ result.seconds | duration }}{% endif %}.{% if expect %} Expects {{ expect }} violated.{% endif %}</p>
-{{ problem(result.error if outcome == "unexpected" else "") }}
-{% if network %}<div class="card mb-6 p-4">
-  <div data-network="{{ network | tojson | forceescape }}" class="pointer-events-none h-56 w-full" role="img" aria-label="The network {{ network.name }}: {{ network.facts }}"></div>
-  <p class="muted mt-1 text-sm text-pretty">{{ network.facts }}</p>
+<div class="mb-2 flex flex-wrap items-center gap-3">
+  <div class="mr-auto min-w-0"><p class="muted font-mono text-sm break-all">{{ label }}</p><h1 class="text-2xl font-semibold tracking-tight">{{ headline }}</h1></div>
+  {% if playable %}<a href="/model-checks/{{ check.id }}/play?name={{ config | urlencode }}" class="btn" data-tip="TLC's order of messages, played with GoBGP's decision code on the simulator's map">Play in the simulator</a>{% endif %}
+</div>
+{% if why %}<p class="mb-2 max-w-3xl text-lg text-balance text-slate-600 dark:text-slate-400">{{ why }}</p>{% endif %}
+<p class="muted mb-6 text-sm" id="config-verdict"{% if live %} hx-get="/model-checks/{{ check.id }}/config?name={{ config | urlencode }}" hx-trigger="every 10s" hx-select="#config-verdict" hx-swap="outerHTML"{% endif %}>{{ verdict }}{% if result.states is not none %}, {{ "{:,}".format(result.states) }} states{% endif %}{% if result.depth is not none %}, depth {{ result.depth }}{% endif %}{% if result.seconds is not none %}, {{ result.seconds | duration }}{% endif %}.{% if expect %} Expects {{ expect }} violated.{% endif %}</p>
+{% if not trace %}{{ problem(result.error if outcome in ("expected", "unexpected") else "") }}{% endif %}
+{% if network or sequence %}<div class="card mb-6 flex flex-col gap-4 p-4 lg:flex-row lg:items-start">
+  {% if network %}<div class="w-full shrink-0 {{ 'lg:w-72' if sequence }}">
+    <div data-network="{{ network | tojson | forceescape }}" class="pointer-events-none {{ 'h-44' if sequence else 'h-56' }} w-full" role="img" aria-label="The network {{ network.name }}: {{ network.facts }}"></div>
+    <p class="muted mt-1 text-sm text-pretty">{{ network.facts }}</p>
+  </div>{% endif %}
+  {% if sequence %}<div class="min-w-0 flex-1 overflow-x-auto"><div data-seq="{{ sequence | tojson | forceescape }}"></div></div>{% endif %}
 </div>{% endif %}
-{% if trace %}
-<h2 class="mb-2 text-sm font-medium">{% if result.error %}{{ result.error | replace("Error: ", "") }} {% endif %}The behavior TLC found, {{ trace | length }} {{ "state" if trace | length == 1 else "states" }}, each with what changed.</h2>
-{% if "Invariant" in (result.error or "") %}<p class="muted mb-3 max-w-3xl text-sm">An invariant must be true in every state, so the behavior ends in the first state where it is false.</p>
-{% elif "emporal" in (result.error or "") %}<p class="muted mb-3 max-w-3xl text-sm">A property is about a whole behavior. The last entry shows where this one goes on forever without meeting it.</p>{% endif %}
-<ol class="mb-6 space-y-3">
-  {% for st in trace %}
-  <li class="card p-3 text-sm">
+<table class="list card mb-6" data-groups="model-check-config" data-fixed data-folded="output,config{{ ',states' if sequence }}">
+  {% if trace %}{% call group_body("states", 1, trace | length, "TLC's states") %}
+  {% for st in trace %}<tr><td class="text-sm">
     <p class="mb-2 font-medium break-words">{{ st.title }}{% if st.same %} <span class="muted text-xs font-normal">{{ st.same }} variables unchanged</span>{% endif %}</p>
     <dl class="grid grid-cols-1 gap-x-4 gap-y-1 sm:grid-cols-[max-content_1fr]">
       {% for name, value in st.vars %}<dt class="muted font-mono text-xs">{{ name }}</dt><dd class="font-mono text-xs break-all whitespace-pre-wrap">{{ value }}</dd>{% endfor %}
     </dl>
-  </li>
-  {% endfor %}
-</ol>
-{% endif %}
-<table class="list card mb-6" data-groups="model-check-config" data-fixed data-folded="output">
+  </td></tr>{% endfor %}
+  {% endcall %}{% endif %}
   {% call group_body("config", 1, cfg.count("\n") + 1 if cfg else 0, "Configuration") %}
   <tr><td><pre class="font-mono text-xs whitespace-pre-wrap">{{ cfg }}</pre></td></tr>
   {% endcall %}

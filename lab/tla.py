@@ -913,6 +913,42 @@ def compare(model: list[dict], played: dict, asns: list[int] | None = None) -> d
     return {"agree": agree, "step": None, "steps": sum(m["kind"] in ("deliver", "event") for m in model)}
 
 
+def sequence(check_id: str, cfg: str) -> dict | None:
+    """A counterexample as a sequence diagram draws it: routers by the network's names, each delivery with its path,
+    each event as the network names it, and how it ends. None where the configuration names no network or no
+    variable of messages, or has no counterexample."""
+    text = file_text(check_id, cfg)
+    net_name, var = NETWORK.search(text), DELIVERIES.search(text)
+    result = (check(check_id).get("results") or {}).get(cfg) or {}
+    if not (net_name and var) or result.get("verdict") != "failed":
+        return None
+    inst = json.loads(file_text(check_id, f"networks/{net_name[1]}.json"))
+    names = inst.get("names") or [str(i) for i in range(inst["routers"])]
+    try:
+        _, model = order(log(check_id, cfg, lines=100000), var[1], numbers(inst))
+    except (ValueError, KeyError, IndexError):
+        return None
+    events = [e for e in inst.get("events") or [] if e.get("after", 0) >= 0 and e.get("kind") != "expect"]
+    said = {"withdraw": "the origin withdraws", "announce": "the origin announces again"}
+    steps, end, k = [], None, 0
+    for m in model:
+        if m["kind"] == "deliver":
+            label = "→".join(names[r] for r in m["path"]) if m["message"] == "update" else m["message"]
+            steps.append({"kind": "deliver", "from": m["from"], "to": m["to"], "label": label})
+        elif m["kind"] == "event":
+            e = events[k] if k < len(events) else {}
+            k += 1
+            label = said.get(e.get("kind")) or (f"link {names[e['from']]} to {names[e['to']]} comes up" if e.get("kind") == "up" else "an event")
+            steps.append({"kind": "event", "label": label})
+        elif m["kind"] == "back":
+            end = f"From here it repeats from {m['title'].split('back to ')[-1]}, without end"
+    error = result.get("error") or ""
+    if end is None:
+        inv = re.search(r"Invariant (\w+) is violated", error)
+        end = f"{inv[1]} is false here" if inv else "The property is violated here"
+    return {"names": names, "steps": steps, "end": end}
+
+
 def playable(check_id: str, cfg: str) -> str | None:
     """Why a configuration's counterexample cannot be played in the simulator, None if it can."""
     text = file_text(check_id, cfg)

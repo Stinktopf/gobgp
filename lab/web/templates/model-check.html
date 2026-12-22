@@ -2,7 +2,6 @@
 {% from "macros.html" import list_header, problem, state_badge, group_body, icon %}
 {% set words = {"holds": "holds", "expected": "violated as expected", "unexpected": "unexpected", "time": "out of time"} %}
 {% set phone = {"holds": "text-emerald-700 dark:text-emerald-300", "expected": "text-slate-600 dark:text-slate-300", "unexpected": "text-rose-700 dark:text-rose-300", "time": "text-amber-700 dark:text-amber-300"} %}
-{% set colors = {"holds": "bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300", "expected": "bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300", "unexpected": "bg-rose-100 text-rose-800 dark:bg-rose-950 dark:text-rose-300", "time": "bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300"} %}
 {% block title %}Model check of {{ check.spec }}.tla – OBGP Lab{% endblock %}
 {% block head %}{% if groups | selectattr("network") | list %}
 <script src="{{ static('cytoscape.min.js') }}" defer></script>
@@ -36,15 +35,16 @@
 <div class="card overflow-x-auto lg:overflow-visible">
   <table class="list list-sticky" id="configs" data-groups="model-check" data-fixed>
     <thead><tr><th>Configuration</th><th class="hidden sm:table-cell">Verdict</th><th class="num" data-tip="Distinct states TLC found">States</th><th class="num hidden sm:table-cell" data-tip="The longest path from a start to a state">Depth</th><th class="num hidden sm:table-cell">Time</th></tr></thead>
+    {% set waits = check.state in ("running", "queued") %}
     {% for g in groups %}{% call group_body(g.name, 5, g.rows | length, g.name) %}
       {% if g.network %}{% set n = g.network %}{% include "partials/tla-network.html" %}{% endif %}
       {% for r in g.rows %}
       <tr onclick="location.href = '{{ r.href }}'" data-item="{{ r.config }}" data-search="{{ r.config }} {{ words.get(r.outcome, '') }}">
         <td class="w-full max-w-0"><a href="{{ r.href }}" class="block truncate font-mono text-sm">{{ r.label }}</a>
-          {% if r.current %}<span class="item-note block sm:hidden">runs</span>{% endif %}
+          {% if r.current %}<span class="item-note block sm:hidden">runs</span>{% elif waits and not r.outcome %}<span class="item-note block sm:hidden">queued</span>{% endif %}
           {% if r.outcome and not r.current %}<span class="item-note block truncate sm:hidden"><span class="font-medium {{ phone[r.outcome] }}">{{ words[r.outcome] }}</span>{% if r.expect and r.outcome != "expected" %}, expects {{ r.expect }} violated{% endif %}</span>{% endif %}
           {% if r.expect or r.error %}<span class="item-note truncate {{ 'hidden sm:block' if r.outcome and not r.current else 'block' }}">{% if r.expect %}expects {{ r.expect }} violated{% endif %}{% if r.error and r.outcome == "unexpected" %}{{ ", " if r.expect }}{{ r.error }}{% endif %}</span>{% endif %}</td>
-        <td class="hidden whitespace-nowrap sm:table-cell">{% if r.current %}{{ state_badge("running") }}{% elif r.outcome %}<span class="inline-flex rounded-full px-2 py-0.5 text-xs font-medium {{ colors[r.outcome] }}">{{ words[r.outcome] }}</span>{% endif %}</td>
+        <td class="hidden whitespace-nowrap sm:table-cell">{% if r.current %}{{ state_badge("running") }}{% elif r.outcome %}{{ state_badge(words[r.outcome]) }}{% elif waits %}{{ state_badge("queued") }}{% endif %}</td>
         <td class="num muted">{{ "{:,}".format(r.states) if r.states is not none else "" }}</td>
         <td class="num muted hidden sm:table-cell">{{ r.depth if r.depth is not none else "" }}</td>
         <td class="num muted hidden whitespace-nowrap sm:table-cell">{{ r.seconds | duration if r.seconds is not none else "" }}</td>

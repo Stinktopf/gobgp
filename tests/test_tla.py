@@ -151,6 +151,29 @@ def test_a_check_page_shows_verdicts_output_and_files(client, lab_files):
     assert tla.check(check_id)["state"] == "queued"
 
 
+def test_a_check_is_named_by_its_title_else_by_its_networks_and_modes(client, lab_files):
+    net = json.dumps({"routers": 2, "origin": 0, "links": [[0, 1]]})
+    files = {"MC.tla": "---- MODULE MC ----\n====\n", "networks/gr5.json": net, "networks/line.json": net,
+             "cfg/gr5-refresh-one-reach.cfg": "SPECIFICATION Spec\n\\* network: gr5\n", "cfg/gr5-hard-pn.cfg": "SPECIFICATION Spec\n\\* network: gr5\n",
+             "cfg/case.cfg": "SPECIFICATION Spec\n\\* network: line\n\\* mode: obgp-sp\n"}
+    named = tla.start(files, title="  Route refresh   on gr5 ")
+    assert tla.check(named)["heading"] == "Route refresh on gr5"
+    plain = tla.start(files)
+    assert tla.check(plain)["heading"] == "2 networks in 3 modes"
+    assert tla.start({k: v for k, v in files.items() if not k.startswith("cfg/") or "gr5" in k}, configs=["cfg/gr5-hard-pn.cfg"]) and \
+        tla.check(tla.checks()[0]["id"])["heading"] == "gr5 in 1 mode"
+    assert tla.check(tla.start(SPEC))["heading"] == "MC.tla"
+    assert tla.config_parts(plain, "cfg/gr5-refresh-one-reach.cfg") == ("gr5", "obgp-rp", "reach")
+    assert tla.config_parts(plain, "cfg/case.cfg") == ("line", "obgp-sp", "")
+    assert tla.config_parts(named, "cfg/a.cfg") == ("", "", "a")
+    assert tla.config_label(plain, "cfg/gr5-hard-pn.cfg") == "gr5, obgp-hp-pn"
+    page = client.get(f"/model-checks/{plain}").text
+    assert "<title>2 networks in 3 modes" in page and "TLC checks MC.tla" in page and ">obgp-rp</span> <span class=\"muted\">reach</span>" in page
+    assert "gr5, obgp-rp, reach" in client.get(f"/model-checks/{plain}/config", params={"name": "cfg/gr5-refresh-one-reach.cfg"}).text
+    assert "Route refresh on gr5" in client.get("/model-checks").text
+    assert tla.check(tla.rerun(named))["heading"] == "Route refresh on gr5"
+
+
 def test_tlc_in_its_container_counts_as_the_lab(lab_files, monkeypatch):
     monkeypatch.setattr(tla.shutil, "which", lambda name: "/usr/bin/docker")
     monkeypatch.setattr(tla, "_image", lambda: None)

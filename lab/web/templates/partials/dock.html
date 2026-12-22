@@ -77,7 +77,7 @@
     {% elif checking %}
     {# A model check with TLC: no cluster needed. #}
     <span class="size-2 shrink-0 animate-pulse rounded-full bg-uoft-500" role="img" aria-label="Running"></span>
-    <a href="/model-checks/{{ checking.id }}" class="min-w-0 truncate font-medium hover:underline" data-tip="TLC checks {{ checking.spec }}.tla, {{ checking.current or 'starting' }}">Model check</a>
+    <a href="/model-checks/{{ checking.id }}" class="min-w-0 truncate font-medium hover:underline" data-tip="{{ checking.heading }}, {{ checking.current or 'starting' }}">Model check</a>
     <span class="muted hidden shrink-0 tabular-nums sm:inline">{{ checking.done }}/{{ checking.total }}</span>
     <div class="hidden h-1.5 w-32 shrink-0 overflow-hidden rounded-full bg-slate-200 md:block dark:bg-slate-800">
       <div class="h-full rounded-full bg-uoft-700 dark:bg-uoft-400" style="width: {{ (100 * checking.done / checking.total) if checking.total else 0 }}%"></div>
@@ -178,7 +178,7 @@
     <section class="dock-job">
       <div class="dock-job-head">
         <span class="-ml-1 flex w-5 shrink-0 justify-center"><span class="size-1.5 rounded-full bg-uoft-500"></span></span>
-        <a href="/model-checks/{{ checking.id }}" class="min-w-0 flex-1 truncate font-medium hover:underline">Model check of {{ checking.spec }}.tla, {{ checking.done }} of {{ checking.total }} configurations</a>
+        <a href="/model-checks/{{ checking.id }}" class="min-w-0 flex-1 truncate font-medium hover:underline">{{ checking.heading }}, {{ checking.done }} of {{ checking.total }} configurations</a>
         <form method="post" action="/queue/cancel?name=tla%3A{{ checking.id }}"><button class="btn btn-icon btn-quiet-danger" data-tip="Stop" data-tip-align="end" aria-label="Stop" data-confirm="Stop the model check?" data-confirm-text="The verdicts it has stay.">{{ icon("close") }}</button></form>
       </div>
     </section>

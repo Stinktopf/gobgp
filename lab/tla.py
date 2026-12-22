@@ -336,6 +336,58 @@ def from_case(search_id: str, case_id: int, hours: float = HOURS, by: str | None
                  source={"search": search_id, "case": case_id, "spec": src})
 
 
+MAX_TITLE = 80
+_TITLES: dict[str, str] = {}  # by check id: its files do not change
+
+
+def title_of(entry: dict) -> str:
+    """What a check's pages call it: the title it got, for a check of a simulator case the case, else its networks and
+    modes as its configurations name them, else its module."""
+    if entry.get("title"):
+        return entry["title"]
+    if (got := _TITLES.get(entry["id"])) is not None:
+        return got
+    if (src := entry.get("source") or {}).get("search"):
+        try:
+            routers = f", up to {simulation.search(src['search'])['routers']} routers"
+        except (LookupError, KeyError, OSError, ValueError):
+            routers = ""
+        got = _TITLES[entry["id"]] = f"Case {src.get('case')} of the simulator{routers}"
+    else:
+        nets, modes = set(), set()
+        for cfg in entry.get("configs") or []:
+            try:
+                text = (_dir(entry["id"]) / "spec" / cfg).read_text()
+            except OSError:
+                continue
+            if m := NETWORK.search(text):
+                nets.add(m[1])
+            if m := MODE.search(text) or _named_mode(cfg):
+                modes.add(m if isinstance(m, str) else m[1])
+        where = (next(iter(nets)) if len(nets) == 1 else f"{len(nets)} networks") if nets else f"{entry.get('spec', 'MC')}.tla"
+        got = _TITLES[entry["id"]] = where + (f" in {len(modes)} mode{'s' if len(modes) > 1 else ''}" if modes else "")
+    return got
+
+
+def config_parts(check_id: str, cfg: str) -> tuple[str, str, str]:
+    """A configuration as the lab names it: its network, the lab's mode, and what its name says beyond them. The mode
+    empty where the configuration names none, the rest then its whole name."""
+    name = cfg.removeprefix("cfg/").removesuffix(".cfg")
+    mode, parts = mode_of(check_id, cfg), name.split("-")
+    if _named_mode(cfg):
+        return parts[0], mode, "-".join(parts[3:])
+    try:
+        net = m[1] if (m := NETWORK.search((_dir(check_id) / "spec" / cfg).read_text())) else ""
+    except OSError:
+        net = ""
+    return net, mode, "" if mode else name
+
+
+def config_label(check_id: str, cfg: str) -> str:
+    """A configuration in words, network, mode and the rest of its name, for titles and links."""
+    return ", ".join(p for p in config_parts(check_id, cfg) if p)
+
+
 def expectations(files: dict[str, str], configs: list[str]) -> dict[str, str]:
     """The violation each configuration expects, from a comment line such as \\* expect: Inv violated."""
     return {c: m[1] for c in configs if (m := EXPECT.search(files.get(c, "")))}
@@ -379,10 +431,11 @@ def from_zip(data: bytes) -> dict[str, str]:
 
 
 def start(files: dict[str, str], spec: str = "MC", configs: list[str] | None = None, hours: float = HOURS,
-          by: str | None = None, source: dict | None = None) -> str:
+          by: str | None = None, source: dict | None = None, title: str = "") -> str:
     """Keeps the files and queues the check: it runs when nothing runs before it,
-    as a search of the simulator does."""
+    as a search of the simulator does. title names it on its pages, else title_of says what it checks."""
     configs = validate(files, spec, configs or [])
+    title = " ".join(title.split())[:MAX_TITLE]
     if not 0 < hours <= MAX_HOURS:
         raise ValueError(f"Hours per configuration are more than 0 and at most {MAX_HOURS:g}.")
     with _exclusive():
@@ -395,7 +448,7 @@ def start(files: dict[str, str], spec: str = "MC", configs: list[str] | None = N
         entry = {"id": check_id, "started": now.isoformat(timespec="seconds"), "by": by, "spec": spec,
                  "configs": configs, "hours": hours, "state": "queued", "results": {}, "expect": expectations(files, configs),
                  "fingerprint": hashlib.sha256(json.dumps(files, sort_keys=True).encode()).hexdigest()[:16],
-                 **({"source": source} if source else {})}
+                 **({"source": source} if source else {}), **({"title": title} if title else {})}
         write_atomic(d / "check.json", json.dumps(entry, indent=1))
         queue_file().parent.mkdir(parents=True, exist_ok=True)
         write_atomic(queue_file(), json.dumps(queued() + [queue_name(check_id)]))
@@ -428,12 +481,14 @@ def checks() -> list[dict]:
         for d in sorted(folder().iterdir(), reverse=True):
             if d.is_dir() and d.name.isdigit():
                 with contextlib.suppress(LookupError):
-                    out.append({**_alive(_read(d.name)), "archived": (d / MANIFEST).exists()})
+                    entry = _alive(_read(d.name))
+                    out.append({**entry, "archived": (d / MANIFEST).exists(), "heading": title_of(entry)})
     return out
 
 
 def check(check_id: str) -> dict:
-    return {**_alive(_read(check_id)), "archived": manifest_path(check_id).exists()}
+    entry = _alive(_read(check_id))
+    return {**entry, "archived": manifest_path(check_id).exists(), "heading": title_of(entry)}
 
 
 def running() -> dict | None:
@@ -498,7 +553,7 @@ def rerun(check_id: str, hours: float = 0, by: str | None = None) -> str:
     entry = check(check_id)
     got = {name: file_text(check_id, name) for name in files(check_id)}
     return start(got, entry["spec"], [c for c in entry["configs"] if c in got], hours or entry["hours"], by=by,
-                 source=entry.get("source"))
+                 source=entry.get("source"), title=entry.get("title", ""))
 
 
 def delete(check_id: str) -> dict:
@@ -1115,6 +1170,11 @@ def mode_of(check_id: str, cfg: str) -> str:
             return m[1]
     except OSError:
         pass
+    return _named_mode(cfg)
+
+
+def _named_mode(cfg: str) -> str:
+    """The mode a name as gen.sh gives it says, topology-pruning-tables[-rest], else empty."""
     parts = cfg.removeprefix("cfg/").removesuffix(".cfg").split("-")
     by = {v: k for k, v in MODEL_PRUNING.items()}
     if len(parts) >= 3 and parts[1] in by and parts[2] in ("one", "pn"):

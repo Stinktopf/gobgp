@@ -187,19 +187,22 @@ def model_check(request: Request, check_id: str, error: str = ""):
     for c in entry["configs"]:
         topology, result = tla.topology_of(c), results.get(c) or {}
         name = c.removeprefix("cfg/").removesuffix(".cfg")
+        _, mode, rest = tla.config_parts(check_id, c)
         groups.setdefault(topology, []).append({
-            "config": c, "label": name.removeprefix(topology + "-") or name, "expect": expect.get(c),
+            "config": c, "label": name.removeprefix(topology + "-") or name, "mode": mode, "rest": rest, "expect": expect.get(c),
             "outcome": tla.outcome(result, expect.get(c)), "error": result.get("error"), "states": result.get("states"),
             "depth": result.get("depth"), "seconds": result.get("seconds"),
             "current": c == entry.get("current") and entry["state"] == "running",
             "href": f"/model-checks/{check_id}/config?name={c}"})
+    rank = {m: i for i, m in enumerate(tla.MODEL_MODES)}
+    for rows in groups.values():  # in the lab's order of modes, as the bars
+        rows.sort(key=lambda r: (rank.get(r["mode"], len(rank)), r["rest"], r["label"]))
     by_mode = {}  # how often each mode holds and fails, over every topology
     for rows in groups.values():
         for r in rows:
-            by_mode.setdefault(tla.mode_of(check_id, r["config"]) or "other", []).append(r)
+            by_mode.setdefault(r["mode"] or "other", []).append(r)
     if list(by_mode) == ["other"]:  # a specification without modes: one bar for all
         by_mode = {"all": by_mode["other"]}
-    rank = {m: i for i, m in enumerate(tla.MODEL_MODES)}
     order = ("unexpected", "expected", "time", "holds", None)
     bars = [{"label": k, "total": len(v), "parts": [{"key": o or "left", "n": sum(r["outcome"] == o for r in v)} for o in order]}
             for k, v in sorted(by_mode.items(), key=lambda kv: (rank.get(kv[0], len(rank)), kv[0]))]
@@ -238,7 +241,7 @@ def model_check_config(request: Request, check_id: str, name: str):
                "time": "Out of time", None: "Runs" if live else "No verdict yet"}[outcome]
     return render(request, "model-check-config.html", nav="model-checks", check=entry, config=name, expect=expect, outcome=outcome, live=live,
                   verdict=verdict, result={"states": None, "depth": None, "seconds": None, "error": None, **result},
-                  label=name.removeprefix("cfg/").removesuffix(".cfg"), log=(log := tla.log(check_id, name, 4000)), trace=tla.trace(log),
+                  label=tla.config_label(check_id, name) or name.removeprefix("cfg/").removesuffix(".cfg"), log=(log := tla.log(check_id, name, 4000)), trace=tla.trace(log),
                   cfg=tla.readable(tla.file_text(check_id, name)) if name in tla.files(check_id) else "", network=(network := tla.network(check_id, name)),
                   network_tools=network_tools(check_id, network["name"]) if network else None,
                   playable=tla.playable(check_id, name) is None, sequence=tla.sequence(check_id, name) if outcome in ("expected", "unexpected") else None,
@@ -280,7 +283,7 @@ def model_play(request: Request, check_id: str, name: str = ""):
     net = json.loads(tla.file_text(check_id, f"networks/{tla.NETWORK.search(text)[1]}.json"))
     inst = {k: v for k, v in net.items() if k != "numbers"}
     return render(request, "model-play.html", nav="model-checks", check=entry, config=name, mode=tla.MODE.search(text)[1],
-                  label=name.removeprefix("cfg/").removesuffix(".cfg"), names=net.get("names") or [],
+                  label=tla.config_label(check_id, name) or name.removeprefix("cfg/").removesuffix(".cfg"), names=net.get("names") or [],
                   example={"instance": inst, "finding": {"kind": "model", "mode": tla.MODE.search(text)[1], "detail": ""}},
                   sequence=tla.sequence(check_id, name))
 
@@ -338,7 +341,7 @@ async def model_check_start(request: Request):
             elif name.endswith(".json"):
                 files[f"networks/{name}"] = data.decode("utf-8", errors="replace")
         check_id = tla.start(files, str(form.get("spec") or "MC").removesuffix(".tla"), None, float(form.get("hours") or tla.HOURS),
-                             by="web interface")
+                             by="web interface", title=str(form.get("title") or ""))
     except ValueError as e:
         return RedirectResponse(with_error("/model-checks", str(e)), status_code=303)
     return RedirectResponse(f"/model-checks/{check_id}", status_code=303)

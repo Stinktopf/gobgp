@@ -152,7 +152,7 @@ def overview() -> dict:
         if name.startswith("tla:"):  # a model check: not estimated
             try:
                 waiting = tla.check(name[4:])
-                label = f"Model check of {waiting['spec']}.tla, {len(waiting['configs'])} configurations"
+                label = f"Model check: {waiting['heading']}, {len(waiting['configs'])} configurations"
             except LookupError:
                 label = "Model check"
             queue.append({"name": name, "check": name[4:], "label": label, "takes_s": None, "ends": None})

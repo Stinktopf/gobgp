@@ -140,7 +140,7 @@ def test_a_check_page_shows_verdicts_output_and_files(client, lab_files):
     (out / "a.log").write_text("Error: Invariant X is violated.\nState 1: <Initial predicate>\nx = 0\n")
     page = client.get(f"/model-checks/{check_id}").text
     assert "unexpected" in page and "77" in page and "Resume" in page and "cfg/b.cfg" in page
-    assert "depth the longest path" in page and "every order of its steps" in client.get("/model-checks").text
+    assert "The longest path from a start" in page and "every state in every order" in client.get("/model-checks").text
     assert "State 1" in client.get(f"/model-checks/{check_id}/log", params={"config": "cfg/a.cfg"}).text
     config = client.get(f"/model-checks/{check_id}/config", params={"name": "cfg/a.cfg"}).text
     assert "State 1" in config and "true in every state" in config and "goes on forever" not in config

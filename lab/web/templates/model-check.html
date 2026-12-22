@@ -32,10 +32,9 @@
 {{ problem(check.error) }}
 {% if check.error %}<p class="-mt-2 mb-4 text-sm"><a href="/model-checks/{{ check.id }}/log" target="_blank" class="muted hover:underline">The worker's log</a></p>{% endif %}
 <p class="muted mb-4 text-sm">{% if check.state != "done" %}{{ state_badge(check.state) }} {% elif check.archived %}<span class="tag tag-accent" data-tip="Frozen with a manifest of every file">archived</span> {% endif %}{{ check.ended.holds }} {{ "holds" if check.ended.holds == 1 else "hold" }}, {{ check.ended.expected }} violated as expected, {{ check.ended.unexpected }} unexpected, {{ check.ended.time }} out of time{% if check.ended.left %}, {{ check.ended.left }} left{% endif %}. Started {{ check.started | created }}{% if check.by %} by {{ check.by }}{% endif %}{% if check.workers %}, {{ check.workers }} workers, {{ (check.heap_mb / 1024) | round | int }} GiB heap{% endif %}.</p>
-<p class="muted mb-4 max-w-3xl text-sm">One row per configuration. States counts the distinct states TLC found, depth the longest path from a start to a state. A violation opens the behavior that leads to it.</p>
 <div class="card overflow-x-auto">
   <table class="list" id="configs" data-groups="model-check" data-fixed>
-    <thead><tr><th>Configuration</th><th>Verdict</th><th class="num" data-tip="Distinct states TLC found">States</th><th class="num hidden sm:table-cell" data-tip="Depth of the complete state graph">Depth</th><th class="num hidden sm:table-cell">Time</th></tr></thead>
+    <thead><tr><th>Configuration</th><th>Verdict</th><th class="num" data-tip="Distinct states TLC found">States</th><th class="num hidden sm:table-cell" data-tip="The longest path from a start to a state">Depth</th><th class="num hidden sm:table-cell">Time</th></tr></thead>
     {% for g in groups %}{% call group_body(g.name, 5, g.rows | length, g.name) %}
       {% if g.network %}{% set n = g.network %}{% include "partials/tla-network.html" %}{% endif %}
       {% for r in g.rows %}

@@ -200,15 +200,26 @@ def network_view(inst: dict) -> dict:
     return {"topology": topology, "later": later, "facts": ", ".join(facts) + "."}
 
 
+def networks(check_id: str, configs: list[str]) -> dict[str, dict]:
+    """The networks the configurations name with a line \\* network: name, as network_view draws them, by configuration.
+    The files are listed once and each network read once: a check has hundreds of configurations."""
+    names, spec, views, out = set(files(check_id)), _dir(check_id) / "spec", {}, {}
+    for cfg in configs:
+        if cfg not in names or not (m := NETWORK.search((spec / cfg).read_text())) or f"networks/{m[1]}.json" not in names:
+            continue
+        if m[1] not in views:
+            try:
+                views[m[1]] = {"name": m[1], **network_view(json.loads((spec / f"networks/{m[1]}.json").read_text()))}
+            except (ValueError, TypeError, KeyError, IndexError):
+                views[m[1]] = None  # checked at the start, so only a file changed by hand
+        if views[m[1]]:
+            out[cfg] = views[m[1]]
+    return out
+
+
 def network(check_id: str, cfg: str) -> dict | None:
-    """The network a configuration names with a line \\* network: name, as network_view draws it, or None."""
-    names = files(check_id)
-    if cfg not in names or not (m := NETWORK.search(file_text(check_id, cfg))) or f"networks/{m[1]}.json" not in names:
-        return None
-    try:
-        return {"name": m[1], **network_view(json.loads(file_text(check_id, f"networks/{m[1]}.json")))}
-    except (ValueError, TypeError, KeyError, IndexError):
-        return None  # checked at the start, so only a file changed by hand
+    """The network one configuration names, or None."""
+    return networks(check_id, [cfg]).get(cfg)
 
 
 EXPECT = re.compile(r"^\\\*\s*expect:\s*(\w+)\s+violated\s*$", re.M)

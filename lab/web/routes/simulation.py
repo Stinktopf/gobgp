@@ -169,9 +169,8 @@ def model_check(request: Request, check_id: str, error: str = ""):
             "current": c == entry.get("current") and entry["state"] == "running",
             "href": f"/model-checks/{check_id}/config?name={c}"})
     networks = {}  # per group the network its first configuration with one names
-    for c in entry["configs"]:
-        if tla.topology_of(c) not in networks and (n := tla.network(check_id, c)):
-            networks[tla.topology_of(c)] = n
+    for c, n in tla.networks(check_id, entry["configs"]).items():
+        networks.setdefault(tla.topology_of(c), n)
     return render(request, "model-check.html", nav="model-checks", check=entry, error=error, files=tla.files(check_id),
                   groups=[{"name": k, "rows": v, "network": networks.get(k)} for k, v in groups.items()], **_archive_context("check", check_id))
 

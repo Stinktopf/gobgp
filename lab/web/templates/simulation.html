@@ -28,7 +28,7 @@
         <td class="w-full max-w-0 sm:min-w-72 sm:max-w-none">
           <div class="flex items-center gap-2">{{ star_button("search", s.id, s.starred, "/simulation", "the searches") }}<div class="min-w-0 flex-1">
           <a href="/simulation/{{ s.id }}" class="block truncate font-medium">Up to {{ s.routers }} routers{% if s.family %}, {{ s.family }}{% endif %}{% if search_notes.get(s.id) %} <span class="note-count font-normal" data-tip="Open notes">{{ icon("note") }}{{ search_notes[s.id] }}</span>{% endif %}<span class="muted font-normal sm:hidden">, {{ s.started | created }}</span></a>
-          <span class="item-note block truncate">{% if s.tables == "both" %}one table and per neighbor{% elif s.tables %}tables per neighbor{% else %}one table{% endif %}, {{ s.seeds }} message orders{% if s.transient %}, the way to rest{% endif %}{% if s.by %}, started by {{ s.by }}{% endif %}</span>
+          <span class="item-note block truncate">{% if s.tables == "both" %}one table and per neighbor{% elif s.tables %}tables per neighbor{% else %}one table{% endif %}, {{ s.seeds }} message orders{% if s.transient %}, the way to rest{% endif %}</span>
           </div></div>
         </td>
         <td class="num muted">{{ s.problems if s.state == "done" else "" }}</td>

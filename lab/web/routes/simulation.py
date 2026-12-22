@@ -9,6 +9,7 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 
 from ... import archive, marks, simulation, tla
+from ... import topology as topology_names
 from ..common import with_error
 from ..context import render
 
@@ -215,7 +216,7 @@ def model_check(request: Request, check_id: str, error: str = ""):
         spec_from = None
     bars = bars if any(b["total"] > 1 for b in bars) else []  # one configuration per mode: the table says it
     return render(request, "model-check.html", nav="model-checks", check=entry, error=error, files=tla.files(check_id), spec_from=spec_from,
-                  groups=[{"name": k, "rows": v, "network": networks.get(k)} for k, v in groups.items()], bars=bars,
+                  groups=[{"name": topology_names.display(k), "rows": v, "network": networks.get(k)} for k, v in groups.items()], bars=bars,
                   **_archive_context("check", check_id))
 
 
@@ -242,7 +243,7 @@ def model_check_config(request: Request, check_id: str, name: str):
     live = name == entry.get("current") and entry["state"] == "running"
     if request.headers.get("HX-Request") and not live:  # the polled page: TLC ended, the whole page with the verdict
         return Response(headers={"HX-Refresh": "true"})
-    verdict = {"holds": "Holds", "expected": "Violated as expected", "unexpected": "Violated" if entry.get("source") else "Unexpected",
+    verdict = {"holds": "Holds", "expected": "Violated as expected", "unexpected": "Unexpected",
                "time": "Out of time", None: "Runs" if live else "No verdict yet"}[outcome]
     return render(request, "model-check-config.html", nav="model-checks", check=entry, config=name, expect=expect, outcome=outcome, live=live,
                   verdict=verdict, result={"states": None, "depth": None, "seconds": None, "error": None, **result},
@@ -469,10 +470,15 @@ def network_tools(check_id: str, net: str) -> dict | None:
     lab = simulation.lab_runs(tla.lab_name(check_id, net), None)
     runs = {m["mode"]: m for m in (lab[0]["modes"] if lab else []) if m.get("runs")}
     modes = [m for m in simulation.MODES if m in tlc or m in runs]
-    ladder = [{"mode": m, "tlc": tlc.get(m), "sim": None, "lab": runs.get(m),
+    played = src.get("simulator") or {}  # what the simulator saw before the check, at rest
+
+    def sim(m: str) -> dict | None:
+        at_rest = {k: n for k, n in (played.get(m) or {}).get("findings", {}).items() if not k.startswith("transient")}
+        return {"orders": played[m]["orders"], "shown": max(at_rest.values())} if at_rest else None
+    ladder = [{"mode": m, "tlc": tlc.get(m), "sim": sim(m), "lab": runs.get(m),
                "play": tlc[m]["cfg"] if m in tlc and tla.playable(check_id, tlc[m]["cfg"]) is None else None} for m in modes]
     return {"model": {"checks": [entry], "rows": list(tlc.values())}, "ladder": ladder, "lab": lab, "case_href": None,
-            "lab_tip": "Runs on real routers with a problem"}
+            "lab_tip": "Runs on real routers with a problem", "sim_known": bool(played)}
 
 
 def _ladder(model: dict, found: dict, lab: list[dict]) -> list[dict]:

@@ -24,7 +24,7 @@
   <p class="label mb-3">The steps</p>
   <div class="overflow-x-auto"><div data-seq="{{ sequence | tojson | forceescape }}" class="mx-auto w-fit"></div></div>
 </div>{% endif %}
-{% if network_tools %}<div class="mb-6 *:mt-0">{% with model=network_tools.model, ladder=network_tools.ladder, lab=network_tools.lab, case_href=network_tools.case_href, lab_tip=network_tools.lab_tip %}{% include "partials/tools.html" %}{% endwith %}</div>{% endif %}
+{% if network_tools %}<div class="mb-6 *:mt-0">{% with model=network_tools.model, ladder=network_tools.ladder, lab=network_tools.lab, case_href=network_tools.case_href, lab_tip=network_tools.lab_tip, sim_known=network_tools.sim_known %}{% include "partials/tools.html" %}{% endwith %}</div>{% endif %}
 <table class="list card mb-6" data-groups="model-check-config" data-fixed data-folded="output,config{{ ',states' if sequence }}">
   {% if trace %}{% call group_body("states", 1, trace | length, "TLC's states") %}
   {% for st in trace %}<tr class="static"><td class="text-sm">

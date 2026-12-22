@@ -43,6 +43,15 @@ from .config import (
 DIRECTORY = ROOT / "gobgp-lab" / "topologies"
 
 
+# Classic networks as the literature names them, for the names the lab writes: files keep their slugs.
+CANONICAL = {"bad-gadget": "BAD GADGET", "disagree": "DISAGREE"}
+
+
+def display(name: str) -> str:
+    """A topology's name as the lab writes it: a classic network as the literature names it, else its file's name."""
+    return CANONICAL.get(name, name)
+
+
 def path(name: str) -> Path:
     return file_of(DIRECTORY, name)
 

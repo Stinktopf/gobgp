@@ -28,5 +28,5 @@
 <section {% if live and tab == "runs" %}hx-get="/results/{{ result.name }}/partials/{{ tab }}" hx-trigger="every 3s [document.visibilityState === 'visible']" hx-swap="morph:innerHTML"{% endif %}>
   {% include "partials/tab-" ~ tab ~ ".html" %}
 </section>
-{% if case_tools %}{% with model=case_tools.model, ladder=case_tools.ladder, lab=case_tools.lab, case_href=case_tools.case_href, lab_tip=case_tools.lab_tip %}{% include "partials/tools.html" %}{% endwith %}{% endif %}
+{% if case_tools %}{% with model=case_tools.model, ladder=case_tools.ladder, lab=case_tools.lab, case_href=case_tools.case_href, lab_tip=case_tools.lab_tip, sim_known=case_tools.sim_known %}{% include "partials/tools.html" %}{% endwith %}{% endif %}
 {% endblock %}

@@ -329,8 +329,22 @@ def from_case(search_id: str, case_id: int, hours: float = HOURS, by: str | None
     case_id = found["case"]["id"]  # a finding of the case names it as well
     if existing := for_case(search_id, case_id):
         return existing[0]["id"]
+    seen = {m: [found["case"]["kind"]] for m in found["case"]["per_mode"]}
     return _from_instance(src, found["case"]["instance"], f"case{case_id}", found["case"]["modes"], hours, by,
-                          {"search": search_id, "case": case_id, "spec": src}, [f"r{i}" for i in range(found["case"]["instance"]["routers"])])
+                          {"search": search_id, "case": case_id, "spec": src}, [f"r{i}" for i in range(found["case"]["instance"]["routers"])], seen)
+
+
+SHOWS = re.compile(r"^\\\*\s*shows:\s*([a-z-]+)\s+(\w+)\s*$", re.M)  # \* shows: no-convergence Temporal
+
+
+def _expected(kinds: list[str], cfg: str) -> str:
+    """The line \\* expect: of a configuration for the kinds of problem the simulator saw, by the template's lines
+    \\* shows:, no-convergence first. Empty where it saw none the template maps."""
+    shows = dict(SHOWS.findall(cfg))
+    for kind in sorted(kinds, key=lambda k: k != "no-convergence"):
+        if kind in shows:
+            return f"\\* expect: {shows[kind]} violated\n"
+    return ""
 
 
 def from_topology(topology: str, hours: float = HOURS, by: str | None = None) -> str:
@@ -353,14 +367,25 @@ def from_topology(topology: str, hours: float = HOURS, by: str | None = None) ->
         raise ValueError(f"The simulator cannot play {topology}: {', '.join(e.reasons)}.") from None
     if len(parts) != 1:
         raise ValueError(f"The model has one origin, {topology} has {len(parts)}.")
-    return _from_instance(src, parts[0][1], topology, list(MODEL_MODES), hours, by, {"topology": topology, "spec": src}, list(t["routers"]))
+    inst = parts[0][1]
+    # What the simulator sees in its orders, with one table and with one per neighbor: the check expects it.
+    played = {}
+    with contextlib.suppress(simulate.Unsupported, RuntimeError, ValueError, OSError):
+        played = {**simulate.run(inst, len(simulation.SEEDS)),
+                  **{simulate.per_neighbor(m): o for m, o in simulate.run(inst, len(simulation.SEEDS), per_neighbor=True).items()}}
+    seen = {m: [k for k in o.get("findings") or {} if not k.startswith("transient")] for m, o in played.items()} if played else None
+    simulator = {m: {"orders": o["runs"], "findings": o.get("findings") or {}} for m, o in played.items() if m in MODEL_MODES}
+    return _from_instance(src, inst, topology, list(MODEL_MODES), hours, by,
+                          {"topology": topology, "spec": src, **({"simulator": simulator} if simulator else {})}, list(t["routers"]), seen)
 
 
 def _from_instance(src: str, inst: dict, name: str, modes: list[str], hours: float, by: str | None, source: dict,
-                   names: list[str]) -> str:
+                   names: list[str], seen: dict[str, list[str]] | None = None) -> str:
     """A check of one network in the modes the model has: the templates of check src filled once per mode, BGP's with
     its own module where src brings them, with src's other modules. name names the network as the lab does, its
-    definitions in TLA+ take it with _ for what TLA+ does not allow in a name."""
+    definitions in TLA+ take it with _ for what TLA+ does not allow in a name. seen, per mode the kinds of problem the
+    simulator saw, sets what each configuration expects, by the lines \\* shows: kind Property of the templates: a
+    verdict the simulator does not share is unexpected. Without seen nothing is expected."""
     ident = re.sub(r"[^A-Za-z0-9_]", "_", name)
     bgp = all(t in files(src) for t in BGP_TEMPLATES)
     asked, modes = modes, [m for m in model_modes(modes) if m != "bgp" or bgp]
@@ -381,7 +406,8 @@ def _from_instance(src: str, inst: dict, name: str, modes: list[str], hours: flo
             else:
                 text = cfg_in.substitute(values, name=ident, per_neighbor="TRUE" if m.endswith("-pn") else "FALSE",
                                          pruning=MODEL_PRUNING[m.removesuffix("-pn")])
-            got[f"cfg/{name}-{m}.cfg"] = text.rstrip("\n") + f"\n\\* network: {name}\n\\* mode: {m}\n"
+            expect = _expected((seen or {}).get(m, []), text) if seen is not None else ""
+            got[f"cfg/{name}-{m}.cfg"] = text.rstrip("\n") + f"\n\\* network: {name}\n\\* mode: {m}\n" + expect
     except (KeyError, ValueError) as e:
         raise ValueError(f"The templates of check {src} name what a network does not give: {e}.") from None
     # Sessions with local preference too: the simulator replays BGP with them, and the lab plays them.
@@ -419,7 +445,9 @@ def title_of(entry: dict) -> str:
         if m := MODE.search(text) or _named_mode(cfg):
             modes.add(m if isinstance(m, str) else m[1])
     n, case = len(entry.get("configs") or []), (entry.get("source") or {}).get("case")
-    what = f"Case {case}" if case is not None else _named(sorted(nets), "network") if nets else f"{n} configuration{'s' if n != 1 else ''}"
+    from . import topology as topologies
+
+    what = f"Case {case}" if case is not None else _named(sorted(topologies.display(x) for x in nets), "network") if nets else f"{n} configuration{'s' if n != 1 else ''}"
     how = _named(sorted(modes, key=lambda m: (rank.get(m, len(rank)), m)), "mode")
     got = _TITLES[entry["id"]] = what + (f" in {how}" if how else "")
     return got
@@ -441,7 +469,10 @@ def config_parts(check_id: str, cfg: str) -> tuple[str, str, str]:
 
 def config_label(check_id: str, cfg: str) -> str:
     """A configuration in words, network, mode and the rest of its name, for titles and links."""
-    return ", ".join(p for p in config_parts(check_id, cfg) if p)
+    from . import topology as topologies
+
+    net, mode, rest = config_parts(check_id, cfg)
+    return ", ".join(p for p in (topologies.display(net) if net else "", mode, rest) if p)
 
 
 def expectations(files: dict[str, str], configs: list[str]) -> dict[str, str]:
@@ -458,7 +489,7 @@ def outcome(result: dict | None, expected: str | None) -> str | None:
         return "time"
     if result["verdict"] == "ok":
         return "unexpected" if expected else "holds"
-    error = result.get("error") or ""
+    error = (result.get("error") or "").removeprefix("Error: ")  # as TLC prints it
     if expected == TEMPORAL:
         return "expected" if error.startswith("Temporal properties were violated") else "unexpected"
     return "expected" if expected and re.search(rf"\b{re.escape(expected)}\b is violated", error) else "unexpected"

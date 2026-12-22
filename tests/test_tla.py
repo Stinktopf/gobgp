@@ -468,27 +468,40 @@ def test_a_counterexample_plays_on_the_simulators_map(client, lab_files, monkeyp
     assert tla._deliveries("", TRACE.replace("/\\ inbox", "/\\ rib = << <<<<>>>> >>\n/\\ inbox", 1)) == "inbox" and tla._deliveries("\\* deliveries: q\n", TRACE) == "q"
 
 
-def test_a_topology_is_checked_in_bgp_with_its_own_module_and_in_every_mode_of_obgp(client, lab_files):
+def test_a_topology_is_checked_in_bgp_with_its_own_module_and_in_every_mode_of_obgp(client, lab_files, monkeypatch):
+    from lab import simulate
     from lab import topology as topologies
+    # The simulator's orders before the check: BGP does not converge in some, OBGP always does.
+    monkeypatch.setattr(simulate, "run", lambda inst, seeds, per_neighbor=False, **k: {
+        **({} if per_neighbor else {"bgp": {"runs": 20, "findings": {"no-convergence": 16, "transient-loop": 16}}}),
+        **{m + ("-pn" if per_neighbor else ""): {"runs": 20, "findings": {}} for m in ("obgp-rp", "obgp-sp", "obgp-hp", "obgp-np")}})
     with pytest.raises(ValueError, match="No model check brings"):
         tla.from_topology("bad-gadget")
     bgp_in = "---- MODULE BGPMC ----\nEXTENDS BGP\n${name}_Links == ${links}\n${name}_Pref == ${prefs}\n====\n"
-    bgp_cfg = "SPECIFICATION Spec\nCONSTANTS Routers=${routers} D=${origin} Links<-${name}_Links Pref<-${name}_Pref\n\\* spec: BGPMC\n"
+    bgp_cfg = ("SPECIFICATION Spec\nCONSTANTS Routers=${routers} D=${origin} Links<-${name}_Links Pref<-${name}_Pref\n\\* spec: BGPMC\n"
+               "\\* shows: no-convergence Temporal\n")
     src = tla.start({"OBGP.tla": "---- MODULE OBGP ----\n====\n", "BGP.tla": "---- MODULE BGP ----\n====\n", "MC.tla": "---- MODULE MC ----\n====\n",
                      "cfg/a.cfg": "SPECIFICATION Spec\n", "network.tla.in": TLA_IN, "network.cfg.in": CFG_IN, "bgp.tla.in": bgp_in, "bgp.cfg.in": bgp_cfg})
     check_id = tla.from_topology("bad-gadget", by="test")
     assert tla.from_topology("bad-gadget") == check_id  # one check per topology
     entry = tla.check(check_id)
-    assert entry["source"] == {"topology": "bad-gadget", "spec": src} and entry["heading"] == "bad-gadget in 9 modes"
+    assert {k: entry["source"][k] for k in ("topology", "spec")} == {"topology": "bad-gadget", "spec": src} and entry["heading"] == "BAD GADGET in 9 modes"
     assert entry["configs"][0] == "cfg/bad-gadget-bgp.cfg" and len(entry["configs"]) == 9
     bgp = tla.file_text(check_id, "cfg/bad-gadget-bgp.cfg")
+    assert entry["expect"] == {"cfg/bad-gadget-bgp.cfg": "Temporal"}  # OBGP's templates map nothing here: it holds
+    assert entry["source"]["simulator"]["bgp"] == {"orders": 20, "findings": {"no-convergence": 16, "transient-loop": 16}}
     assert "\\* mode: bgp" in bgp and tla.module_of(entry, "cfg/bad-gadget-bgp.cfg") == "BGPMC" and tla.module_of(entry, "cfg/bad-gadget-obgp-rp.cfg") == "MC"
     assert "<<3,1,200>>" in tla.file_text(check_id, "BGPMC.tla") and "BGP.tla" in tla.files(check_id)
     net = json.loads(tla.file_text(check_id, "networks/bad-gadget.json"))
     assert net["names"] == list(topologies.load("bad-gadget")["routers"]) and {"from": 2, "to": 0, "local_pref": 200} in net["sessions"]
     assert "bad_gadget_Links ==" in tla.file_text(check_id, "MC.tla") and "\\* network: bad-gadget" in bgp
     page = client.get(f"/model-checks/{check_id}").text
-    assert "/topologies/bad-gadget" in page and ">bgp</span>" in page and "The topology bad-gadget, 9 configurations" in client.get("/model-checks").text
+    assert "/topologies/bad-gadget" in page and ">bgp</span>" in page and "BAD GADGET" in page
+    tla._update(check_id, state="done", results={"cfg/bad-gadget-bgp.cfg": {"verdict": "failed", "error": "Error: Temporal properties were violated."},
+                                                 "cfg/bad-gadget-obgp-rp.cfg": {"verdict": "ok"}})
+    assert tla.summary(tla.check(check_id))["expected"] == 1 and tla.summary(tla.check(check_id))["unexpected"] == 0
+    config = client.get(f"/model-checks/{check_id}/config", params={"name": "cfg/bad-gadget-bgp.cfg"}).text
+    assert "in 16 of 20 orders" in config and "BAD GADGET, bgp" in config and "The topology bad-gadget, 9 configurations" in client.get("/model-checks").text
     assert "Check in the model" in client.get("/topologies/bad-gadget").text and "Check in the model" not in client.get("/topologies/noble-eu").text
     with pytest.raises(ValueError, match="names the module X"):
         tla.start({"MC.tla": "---- MODULE MC ----\n====\n", "cfg/a.cfg": "SPECIFICATION Spec\n\\* spec: X\n"})

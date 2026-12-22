@@ -378,10 +378,21 @@ def case(request: Request, search_id: str, finding_id: int, error: str = ""):
     right, left = (obgp[0], "bgp") if obgp else (found["modes"][0], "obgp-rp")
     lab = simulation.played(search_id, finding_id, found["case"]["kind"])
     starred = finding_id in simulation.stars(search_id)
-    return render(request, "simulation-case.html", model=_model(search_id, finding_id, found), nav="simulation", search_id=search_id, finding_id=finding_id, example=example, lab=lab,
+    model = _model(search_id, finding_id, found)
+    return render(request, "simulation-case.html", model=model, ladder=_ladder(model, found, lab), nav="simulation", search_id=search_id, finding_id=finding_id, example=example, lab=lab,
                   shown=found["modes"], per_mode=found["case"]["per_mode"], label=simulation.modes_label(found["modes"]),
                   proof=found["case"]["proof"], examples=found["examples"], modes=simulation.MODES, left=left, right=right, error=error,
                   starred=starred, marks_on={"kind": "case", "name": f"{search_id}/{finding_id}"})
+
+
+def _ladder(model: dict, found: dict, lab: list[dict]) -> list[dict]:
+    """One row per mode a tool has a verdict for: TLC's over every order, the simulator's over its orders, the lab's
+    over its runs, in the lab's order of modes."""
+    per_mode = found["case"]["per_mode"]
+    tlc = {r["mode"]: r for r in model["rows"]}
+    runs = {m["mode"]: m for m in (lab[0]["modes"] if lab else []) if m.get("runs")}
+    modes = [m for m in simulation.MODES if m in per_mode or m in tlc or m in runs]
+    return [{"mode": m, "tlc": tlc.get(m), "sim": per_mode.get(m), "lab": runs.get(m)} for m in modes]
 
 
 def _violated(error: str) -> str:

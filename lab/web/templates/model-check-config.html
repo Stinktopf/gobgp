@@ -7,7 +7,7 @@
 <script src="{{ static('tla-networks.js') }}" defer></script>
 {% endif %}<script src="{{ static('seq.js') }}" defer></script>{% endblock %}
 {% block content %}
-<p class="mb-2 text-sm"><a href="/model-checks/{{ check.id }}" class="muted hover:underline">← {{ check.spec }}.tla</a></p>
+<p class="mb-2 flex flex-wrap gap-x-4 text-sm"><a href="/model-checks/{{ check.id }}" class="muted hover:underline">← {{ check.spec }}.tla</a>{% if check.source %}<a href="/simulation/{{ check.source.search }}/{{ check.source.case }}" class="muted hover:underline">The finding in the simulator</a>{% endif %}</p>
 <div class="mb-2 flex flex-wrap items-center gap-3">
   <div class="mr-auto min-w-0"><p class="muted font-mono text-sm break-all">{{ label }}</p><h1 class="text-2xl font-semibold tracking-tight">{{ headline }}</h1></div>
   {% if playable %}<a href="/model-checks/{{ check.id }}/play?name={{ config | urlencode }}" class="btn" data-tip="TLC's order of messages, played with GoBGP's decision code on the simulator's map">Play in the simulator</a>{% endif %}

@@ -363,7 +363,7 @@ def test_a_finding_is_checked_in_every_order_with_the_templates_of_the_newest_ch
     net = json.loads(tla.file_text(check_id, f"networks/{name}.json"))
     assert net["names"] == ["r0", "r1", "r2", "r3"] and net["numbers"] == [1, 2, 3, 4]
     page = client.get(f"/simulation/{search_id}/{case_id}").text
-    assert "In the model" in page and "Open the model check" in page and f"config?name=cfg/{name}-obgp-rp.cfg" in page
+    assert "In every tool" in page and "Open the model check" in page and f"config?name=cfg/{name}-obgp-rp.cfg" in page
     assert f"/simulation/{search_id}/{case_id}" in client.get(f"/model-checks/{check_id}").text
     assert client.post(f"/simulation/{search_id}/{case_id}/model-check", follow_redirects=False).headers["location"] == f"/model-checks/{check_id}"
 

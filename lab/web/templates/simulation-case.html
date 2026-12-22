@@ -92,56 +92,33 @@
         <dt class="muted">Shows the problem in</dt><dd>{{ label }}</dd>
         {# Counted per family, mode and kind over every network of the family, this network one of them, and over the orders of messages tried on it. #}
         {% if pm.of %}<dt class="muted">How often</dt><dd {% if shown | length > 1 %}data-tip="{% for m in shown %}{{ m }}: {{ per_mode[m].count }} of {{ per_mode[m].of }} networks{% if per_mode[m].orders %}, {{ per_mode[m].shown }} of {{ per_mode[m].orders }} orders{% endif %}{% if not loop.last %}&#10;{% endif %}{% endfor %}"{% endif %}>in {{ "{:,}".format(pm.count) }} of {{ "{:,}".format(pm.of) }} {{ example.instance.family }} networks, {% set pct = 100 * pm.count / pm.of %}{{ "under 0.1" if pct < 0.1 else "{:.1f}".format(pct) }} %{% if pm.orders %}, and in {{ pm.shown }} of {{ pm.orders }} orders of messages{% endif %}</dd>{% endif %}
-        {% if lab %}{% set mine = lab[0].modes | selectattr("mode", "equalto", named) | first %}{% if mine and mine.runs %}<dt class="muted">Lab</dt><dd><a href="#lab" class="hit hover:underline">in {{ mine.seen }} of {{ mine.runs }} runs</a></dd>{% endif %}{% endif %}
+        {% if lab %}{% set mine = lab[0].modes | selectattr("mode", "equalto", named) | first %}{% if mine and mine.runs %}<dt class="muted">Lab</dt><dd><a href="#tools" class="hit hover:underline">in {{ mine.seen }} of {{ mine.runs }} runs</a></dd>{% endif %}{% endif %}
       </dl>
     </div>
   </div>
 </div>
-{% if model.checks %}{% set c = model.checks[0] %}
-{# The case in the model: TLC searched every order of messages, of the specification, not of GoBGP's code. #}
-<div id="model" class="card mt-4 overflow-x-auto">
+{% if model.checks or lab %}{% set c = model.checks[0] if model.checks else none %}
+{# The case in every tool, each at its own level: TLC over every order of the specification, the simulator over its
+   orders of GoBGP's code, the lab over its runs on real routers. #}
+<div id="tools" class="card mt-4 overflow-x-auto">
   <div class="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 pt-3 text-sm">
-    <p class="label">In the model</p>
-    <a href="/model-checks/{{ c.id }}" class="hit font-medium hover:underline">{{ c.id }}</a>
-    {% if c.state != "done" %}{{ state_badge(c.state) }}{% endif %}
+    <p class="label">In every tool</p>
+    {% if c %}<a href="/model-checks/{{ c.id }}" class="hit hover:underline" data-tip="The model check">Model {{ c.id }}</a>{% if c.state != "done" %}{{ state_badge(c.state) }}{% endif %}{% endif %}
+    {% if lab %}<a href="/results/{{ lab[0].name }}" class="hit hover:underline" data-tip="The lab's result">Lab {{ lab[0].name }}</a>{% if lab[0].state != "finished" %}<span class="muted">{{ lab[0].state }}</span>{% endif %}{% endif %}
   </div>
   <table class="list">
-    <thead><tr><th>Mode</th><th data-tip="Whether the simulator saw the problem in this mode">Simulator</th><th data-tip="TLC's verdict over every order of messages">TLC</th><th class="num hidden sm:table-cell" data-tip="Distinct states TLC found">States</th></tr></thead>
+    <thead><tr><th>Mode</th><th data-tip="TLC, every order of messages of the specification">Model</th><th data-tip="The simulator, its sampled orders of messages with GoBGP's code">Simulator</th><th data-tip="Runs on real routers that showed the problem">Lab</th></tr></thead>
     <tbody>
-    {% for r in model.rows %}
-      <tr onclick="location.href = '/model-checks/{{ c.id }}/config?name={{ r.cfg }}'"><td class="whitespace-nowrap"><a href="/model-checks/{{ c.id }}/config?name={{ r.cfg }}" class="font-mono">{{ r.mode }}</a></td>
-        <td class="{{ 'text-rose-700 dark:text-rose-300' if r.mode in per_mode else 'muted' }}">{{ "seen" if r.mode in per_mode else "–" }}</td>
-        <td>{% if r.current %}{{ state_badge("running") }}{% elif not r.result %}{% if c.state in ("running", "queued") %}{{ state_badge("queued") }}{% endif %}{% elif r.result.verdict == "ok" %}{{ state_badge("holds") }}{% elif r.result.verdict == "time" %}{{ state_badge("out of time") }}{% else %}{{ state_badge("violated") }} <span class="muted text-xs">{{ r.error }}</span>{% endif %}</td>
-        <td class="num muted hidden sm:table-cell">{{ "{:,}".format(r.result.states) if r.result and r.result.states is not none else "" }}</td></tr>
+    {% for r in ladder %}
+      <tr {% if r.tlc %}onclick="location.href = '/model-checks/{{ c.id }}/config?name={{ r.tlc.cfg }}'"{% else %}class="cursor-default hover:bg-transparent"{% endif %}>
+        <td class="whitespace-nowrap">{% if r.tlc %}<a href="/model-checks/{{ c.id }}/config?name={{ r.tlc.cfg }}" class="font-mono">{{ r.mode }}</a>{% else %}<span class="font-mono">{{ r.mode }}</span>{% endif %}</td>
+        <td>{% if not r.tlc %}<span class="muted">–</span>{% elif r.tlc.current %}{{ state_badge("running") }}{% elif not r.tlc.result %}{% if c.state in ("running", "queued") %}{{ state_badge("queued") }}{% endif %}{% elif r.tlc.result.verdict == "ok" %}{{ state_badge("holds") }}{% elif r.tlc.result.verdict == "time" %}{{ state_badge("out of time") }}{% else %}{{ state_badge("violated") }} <span class="muted text-xs">{{ r.tlc.error }}</span>{% endif %}</td>
+        <td class="whitespace-nowrap">{% if r.sim %}<span class="text-rose-700 dark:text-rose-300">{% if r.sim.orders %}in {{ r.sim.shown }} of {{ r.sim.orders }} orders{% else %}seen{% endif %}</span>{% else %}<span class="muted">not seen</span>{% endif %}</td>
+        <td class="whitespace-nowrap">{% if r.lab %}<span class="{{ 'font-semibold text-rose-700 dark:text-rose-300' if r.lab.seen else 'muted' }}">in {{ r.lab.seen }} of {{ r.lab.runs }} runs</span>{% else %}<span class="muted">–</span>{% endif %}</td></tr>
     {% endfor %}
     </tbody>
   </table>
-  <p class="muted px-4 pb-3 text-xs">Every order of messages, of the specification, not of GoBGP's code. The model numbers router r0 as 1, r1 as 2 and so on, and ties go to the lower number.</p>
-</div>
-{% endif %}
-{% if lab %}
-{# The case on real routers: per mode the runs and those that showed it. The lab cannot replay the simulator's order of messages. #}
-<div id="lab" class="card mt-4 overflow-x-auto">
-  <div class="flex flex-wrap items-baseline gap-x-3 px-4 pt-3 text-sm">
-    <p class="label">In the lab</p>
-    <a href="/results/{{ lab[0].name }}" class="hit font-medium hover:underline">{{ lab[0].name }}</a>
-    {% if lab[0].state != "finished" %}<span class="muted">{{ lab[0].state }}</span>{% endif %}
-    {% for r in lab[1:] %}<a href="/results/{{ r.name }}" class="hit muted hover:underline">{{ r.name }}</a>{% endfor %}
-  </div>
-  <table class="list">
-    <thead><tr><th>Mode</th><th data-tip="Whether the simulator saw the problem in this mode">Simulator</th><th class="num" data-tip="Runs done without an error">Runs</th><th class="num" data-tip="Runs that showed the problem">With the problem</th></tr></thead>
-    <tbody>
-    {% for m in lab[0].modes if m.runs %}
-      <tr><td class="font-mono">{{ m.mode }}</td>
-        <td class="{{ 'text-rose-700 dark:text-rose-300' if m.mode in per_mode else 'muted' }}">{{ "seen" if m.mode in per_mode else "–" }}</td>
-        <td class="num muted">{{ m.runs }}</td>
-        <td class="num {{ 'font-semibold text-rose-700 dark:text-rose-300' if m.seen else 'muted' }}">{{ m.seen }}</td></tr>
-    {% else %}
-      <tr><td colspan="4" class="empty-state py-6">No run done yet.</td></tr>
-    {% endfor %}
-    </tbody>
-  </table>
-  <p class="muted px-4 pb-3 text-xs">The lab cannot replay the simulator's orders, so a rare problem may not show.</p>
+  <p class="muted px-4 pb-3 text-xs text-pretty">The model covers every order, of the specification, not of GoBGP's code. The simulator samples orders, the lab runs real routers and cannot replay an order, so a rare problem may not show.</p>
 </div>
 {% endif %}
 <script type="application/json" id="pure-modes">{{ pure_modes | tojson }}</script>

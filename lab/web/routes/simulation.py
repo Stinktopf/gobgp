@@ -40,14 +40,15 @@ def area(request: Request, search: str = "", error: str = "", tab: str = ""):
         if not groups or groups[-1]["kind"] != p["kind"]:
             groups.append({"kind": p["kind"], "problems": []})
         groups[-1]["problems"].append(p)
-    side = lambda p: "both" if any(m.startswith("bgp") for m in p["modes"]) and any(m.startswith("obgp") for m in p["modes"]) else "bgp" if p["modes"][0].startswith("bgp") else "obgp"
-    bars = []
-    for p in found:  # cases per kind, by the side of BGP and OBGP they come in
-        if not bars or bars[-1]["label"] != p["kind"]:
-            bars.append({"label": p["kind"], "href": f"#group-{p['kind']}", "total": 0, "parts": [{"key": k, "n": 0} for k in ("bgp", "obgp", "both")]})
-        bars[-1]["total"] += len(p["examples"])
-        next(x for x in bars[-1]["parts"] if x["key"] == side(p))["n"] += len(p["examples"])
-    return render(request, "simulation.html", nav="simulation", searches=every, current=current, groups=groups, error=error, bars=bars if len(bars) > 1 else [],
+    part = lambda kind: "way" if kind.startswith("transient-") or kind == "repeat-update" else "other" if kind in ("less-preferred", "more-preferred", "longer-paths", "shorter-paths") else "rest"
+    per_mode = {}  # cases per mode: at rest, on the way to rest, or other routes than BGP's
+    for p in found:
+        for m in p["modes"]:
+            per_mode.setdefault(m, {"rest": 0, "way": 0, "other": 0})[part(p["kind"])] += len(p["examples"])
+    rank = {m: i for i, m in enumerate(simulation.MODES)}
+    bars = [{"label": m, "total": sum(n.values()), "parts": [{"key": k, "n": n[k]} for k in ("rest", "way", "other")]}
+            for m, n in sorted(per_mode.items(), key=lambda kv: (rank.get(kv[0], len(rank)), kv[0]))]
+    return render(request, "simulation.html", nav="simulation", searches=every, current=current, groups=groups, error=error, bars=bars,
                   search_notes=marks.counts("search"), case_notes=marks.counts("case"),
                   marks_on={"kind": "search", "name": current["id"]} if current else None,
                   remote=[line for line in archive.items_index("search") if line["name"] not in {s["id"] for s in every}],
@@ -178,14 +179,21 @@ def model_check(request: Request, check_id: str, error: str = ""):
             "depth": result.get("depth"), "seconds": result.get("seconds"),
             "current": c == entry.get("current") and entry["state"] == "running",
             "href": f"/model-checks/{check_id}/config?name={c}"})
-    order = ("holds", "expected", "unexpected", "time", None)
-    bars = [{"label": k, "href": f"#group-{k}", "total": len(v),
-             "parts": [{"key": o or "left", "n": sum(r["outcome"] == o for r in v)} for o in order]} for k, v in groups.items()]
+    by_mode = {}  # how often each mode holds and fails, over every topology
+    for rows in groups.values():
+        for r in rows:
+            by_mode.setdefault(tla.mode_of(check_id, r["config"]) or "other", []).append(r)
+    if list(by_mode) == ["other"]:  # a specification without modes: one bar for all
+        by_mode = {"all": by_mode["other"]}
+    rank = {m: i for i, m in enumerate(tla.MODEL_MODES)}
+    order = ("unexpected", "expected", "time", "holds", None)
+    bars = [{"label": k, "total": len(v), "parts": [{"key": o or "left", "n": sum(r["outcome"] == o for r in v)} for o in order]}
+            for k, v in sorted(by_mode.items(), key=lambda kv: (rank.get(kv[0], len(rank)), kv[0]))]
     networks = {}  # per group the network its first configuration with one names
     for c, n in tla.networks(check_id, entry["configs"]).items():
         networks.setdefault(tla.topology_of(c), n)
     return render(request, "model-check.html", nav="model-checks", check=entry, error=error, files=tla.files(check_id),
-                  groups=[{"name": k, "rows": v, "network": networks.get(k)} for k, v in groups.items()], bars=bars if len(bars) > 1 else [],
+                  groups=[{"name": k, "rows": v, "network": networks.get(k)} for k, v in groups.items()], bars=bars,
                   **_archive_context("check", check_id))
 
 
@@ -232,15 +240,13 @@ def _headline(outcome: str | None, result: dict, live: bool) -> str:
 
 def _why(outcome: str | None, result: dict, expect: str | None, states: int) -> str:
     """The grey line under the title: why the verdict says what it says."""
-    n = f"{result['states']:,}" if result.get("states") is not None else "its"
     if outcome == "holds":
-        return f"TLC searched all {n} states this configuration reaches, in every order of messages."
+        return "TLC searched every order of messages."
     if outcome == "time":
-        return f"TLC ran out of its hours after {n} states, so not every order is searched."
+        return "TLC ran out of time before it searched every order."
     if outcome in ("expected", "unexpected") and states:
-        temporal = "emporal" in (result.get("error") or "")
-        how = "goes on forever without meeting it" if temporal else "ends in a state where it is false"
-        return f"TLC found a behavior of {states} states that {how}{', as the configuration expects' if outcome == 'expected' else ''}."
+        how = "that never meets it" if "emporal" in (result.get("error") or "") else "that breaks it"
+        return f"TLC found {states} {'state' if states == 1 else 'states'} {how}{', as expected' if outcome == 'expected' else ''}."
     return ""
 
 

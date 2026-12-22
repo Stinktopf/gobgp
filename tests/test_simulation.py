@@ -150,8 +150,8 @@ def test_the_area_lists_searches_findings_and_opens_a_case(client, lab_files, fo
     entry = simulation.run(4)
     page = client.get("/simulation").text
     assert ">New search</button>" in page and "Routers lose a prefix that BGP reaches" in page
-    # One bar per kind of problem at the top, its cases by the side they come in, linked to the kind's group.
-    assert 'href="#group-unreachable"' in page and 'href="#group-transient-loop"' in page and 'data-tip="2 cases in OBGP modes only"' in page
+    # One bar per mode at the top: its cases at rest and on the way to rest.
+    assert 'data-tip="2 at rest"' in page and 'data-tip="1 on the way to rest"' in page
     # The two networks of the same problem are one row that opens the smaller, which offers the other.
     assert f'href="/simulation/{entry["id"]}/2"' in page and f'href="/simulation/{entry["id"]}/1"' not in page and "Delete" in page
     case = client.get(f"/simulation/{entry['id']}/2").text

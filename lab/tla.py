@@ -913,19 +913,39 @@ def compare(model: list[dict], played: dict, asns: list[int] | None = None) -> d
     return {"agree": agree, "step": None, "steps": sum(m["kind"] in ("deliver", "event") for m in model)}
 
 
+def _deliveries(text: str, trace_text: str) -> str | None:
+    """The variable of messages: the one the configuration names with \\* deliveries:, else the first in the
+    counterexample that holds per router and neighbor a queue of records with a field t."""
+    if m := DELIVERIES.search(text):
+        return m[1]
+    for state in _states(trace_text):  # in the first state that has a message
+        for name, shown in state["vars"]:
+            try:
+                queues = _queues(value(shown))
+            except (ValueError, KeyError, IndexError, TypeError, AttributeError):
+                continue
+            records = [r for q in queues.values() if isinstance(q, list) for r in q]
+            if records and all(isinstance(q, list) for q in queues.values()) and all(isinstance(r, dict) and "t" in r for r in records):
+                return name
+    return None
+
+
 def sequence(check_id: str, cfg: str) -> dict | None:
     """A counterexample as a sequence diagram draws it: routers by the network's names, each delivery with its path,
     each event as the network names it, and how it ends. None where the configuration names no network or no
     variable of messages, or has no counterexample."""
     text = file_text(check_id, cfg)
-    net_name, var = NETWORK.search(text), DELIVERIES.search(text)
+    net_name = NETWORK.search(text)
     result = (check(check_id).get("results") or {}).get(cfg) or {}
-    if not (net_name and var) or result.get("verdict") != "failed":
+    if not net_name or result.get("verdict") != "failed":
         return None
     inst = json.loads(file_text(check_id, f"networks/{net_name[1]}.json"))
     names = inst.get("names") or [str(i) for i in range(inst["routers"])]
+    trace_text = log(check_id, cfg, lines=100000)
+    if not (var := _deliveries(text, trace_text)):
+        return None
     try:
-        _, model = order(log(check_id, cfg, lines=100000), var[1], numbers(inst))
+        _, model = order(trace_text, var, numbers(inst))
     except (ValueError, KeyError, IndexError):
         return None
     events = [e for e in inst.get("events") or [] if e.get("after", 0) >= 0 and e.get("kind") != "expect"]
@@ -1033,6 +1053,21 @@ def readable(cfg: str) -> str:
 
 
 PROGRESS = re.compile(r"([\d,]+) distinct states found.*?([\d,]+) states left on queue")
+
+
+def mode_of(check_id: str, cfg: str) -> str:
+    """The mode a configuration checks: its line \\* mode:, else from a name as gen.sh gives it,
+    topology-pruning-tables, where pruning is none, soft, hard or refresh and tables one or pn. Empty if neither."""
+    try:
+        if m := MODE.search((_dir(check_id) / "spec" / cfg).read_text()):
+            return m[1]
+    except OSError:
+        pass
+    parts = cfg.removeprefix("cfg/").removesuffix(".cfg").split("-")
+    by = {v: k for k, v in MODEL_PRUNING.items()}
+    if len(parts) >= 3 and parts[1] in by and parts[2] in ("one", "pn"):
+        return by[parts[1]] + ("-pn" if parts[2] == "pn" else "")
+    return ""
 
 
 def topology_of(cfg: str) -> str:

@@ -86,10 +86,10 @@
 {% elif not current.findings %}
 <div class="card p-6 text-sm">Every mode behaved as BGP on every network of this search.</div>
 {% else %}
-{% if bars %}{% set bar_keys = ["bgp", "obgp", "both"] %}
-{% set bar_colors = {"bgp": "bg-slate-400 dark:bg-slate-500", "obgp": "bg-uoft-600 dark:bg-uoft-400", "both": "bg-uoft-300 dark:bg-uoft-700"} %}
-{% set bar_words = {"bgp": "cases in BGP modes only", "obgp": "cases in OBGP modes only", "both": "cases in BGP and OBGP modes"} %}
-{% include "partials/bars.html" %}{% endif %}
+{% if bars %}{% set bar_keys = ["rest", "way", "other"] %}
+{% set bar_colors = {"rest": "bg-rose-500 dark:bg-rose-400", "way": "bg-amber-500 dark:bg-amber-400", "other": "bg-slate-400 dark:bg-slate-500"} %}
+{% set bar_words = {"rest": "at rest", "way": "on the way to rest", "other": "other routes than BGP"} %}
+{% set bar_title = "Cases per mode" %}{% include "partials/bars.html" %}{% endif %}
 <div class="card overflow-x-auto">
   <table class="list" id="findings" data-groups="simulation" data-fixed>
     <thead><tr><th>Modes</th><th class="num hidden sm:table-cell" data-tip="The smallest opens.">Examples</th><th class="num hidden sm:table-cell" data-tip="Of the smallest network">Routers</th><th class="num hidden sm:table-cell" data-tip="Messages until the smallest network rests, in the longest of its modes">Steps</th><th class="hidden md:table-cell" data-tip="Within its model the proof covers rest and no loops at rest, not lost routes or the way to rest.">Proof</th></tr></thead>

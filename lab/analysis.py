@@ -141,7 +141,7 @@ from collections import Counter, defaultdict
 from contextlib import contextmanager
 from statistics import mean, median
 
-from . import profile
+from . import config, profile
 from .config import write_atomic
 from .results import COUNTERS, Dataset, RunKey
 
@@ -842,11 +842,16 @@ def stamp(dataset: Dataset) -> list:
     return _stamped(dataset)[1]
 
 
-def _cached(dataset: Dataset) -> tuple[dict, dict]:
+_READ: dict = {}  # analysis.json of every result, parsed once per change: pages read it several times per visit
+
+
+def _cached(dataset: Dataset, to_change: bool = False) -> tuple[dict, dict]:
     """The cache of a result as written, and the runs in it still of this
-    version of the metrics. Both empty when there is none or it is damaged."""
+    version of the metrics. Both empty when there is none or it is damaged.
+    to_change: a copy of its own, else the one parsed once, never to be changed."""
+    file = dataset.path / "analysis.json"
     try:
-        cached = json.loads((dataset.path / "analysis.json").read_text())
+        cached = json.loads(file.read_text()) if to_change else config.parsed_once(_READ, file, lambda f: json.loads(f.read_text()))
     except (OSError, ValueError):
         return {}, {}
     return cached, cached.get("runs", {}) if cached.get("stamp", [None])[0] == VERSION else {}
@@ -1052,7 +1057,7 @@ def _summarize_locked(dataset: Dataset) -> tuple[list[dict], dict[str, dict]]:
 
 def _summarize_files(dataset: Dataset, done: list, mtimes: dict, stamp: list) -> tuple[list[dict], dict[str, dict]]:
     cache = dataset.path / "analysis.json"
-    cached, known = _cached(dataset)  # none yet, or damaged: made again
+    cached, known = _cached(dataset, to_change=True)  # none yet, or damaged: made again
     if cached.get("stamp") == stamp:
         return cached["groups"], {k: e["metrics"] for k, e in cached["runs"].items()}
     per_run = {}

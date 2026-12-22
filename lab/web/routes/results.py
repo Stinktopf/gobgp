@@ -2,8 +2,13 @@
 
 import csv
 import io
+import json
+import logging
+import os
 import re
+import threading
 from collections import defaultdict
+from pathlib import Path
 from statistics import median
 from urllib.parse import urlencode
 
@@ -18,6 +23,7 @@ from ... import (
     marks,
     simulate,
 )
+from ... import problems as problems_module
 from ...problems import PROPERTIES, allowed_predicted, fails, twins_of, verdict
 from ...problems import grouped as problem_groups
 from ...problems import look as problems_look
@@ -334,45 +340,87 @@ def runs_of(found: list[dict], which) -> set:
     return {(p["topology"], p["variant"], p["scenario"], p["run"]) for p in found if which(p)}
 
 
-SIZES: dict[str, tuple[tuple, int]] = {}  # per result, its bytes and what they were counted at
+
+
+# The list of results keeps per result its bytes and its verdict on disk, so that a restart does not count them anew.
+# They are kept as long as the files at the top of the result, the metrics and the code that judges stay the same:
+# a run that ends changes status.json, its analysis analysis.json, a new answer of the simulator its own file.
+_listed: dict[str, dict] | None = None
+_listed_at: Path | None = None
+_listed_lock = threading.Lock()
+_CODE = tuple(int(Path(m.__file__).stat().st_mtime) for m in (analysis, problems_module))
+
+
+def _listed_path() -> Path:
+    return config.SETTINGS / "cache" / "results-list.json"
+
+
+def _made_of(dataset: Dataset) -> list:
+    try:
+        top = sorted((e.name, e.stat().st_mtime_ns) for e in os.scandir(dataset.path) if e.is_file())
+    except OSError:
+        top = []
+    return [analysis.VERSION, list(_CODE), [list(t) for t in top]]
+
+
+def _listing(dataset: Dataset) -> dict:
+    """What the list keeps of a result, the entry made anew once what it was made of changed."""
+    global _listed, _listed_at
+    with _listed_lock:
+        if _listed is None or _listed_at != _listed_path():
+            _listed_at = _listed_path()
+            try:
+                _listed = json.loads(_listed_at.read_text())
+            except (OSError, ValueError):
+                _listed = {}
+        made_of, key = _made_of(dataset), str(dataset.path)
+        entry = _listed.get(key)
+        if not entry or entry.get("made_of") != made_of:
+            entry = _listed[key] = {"made_of": made_of}
+        return entry
+
+
+def _keep_listed() -> None:
+    with _listed_lock:
+        if _listed is not None and _listed_at is not None:
+            _listed_at.parent.mkdir(parents=True, exist_ok=True)
+            config.write_atomic(_listed_at, json.dumps(_listed))
+
+
+def warm_list() -> None:
+    """Counts and judges every result the list shows, at the start of the server, so that no visitor waits for it."""
+    for d in Dataset.all() + Dataset.older():
+        try:
+            size_of(d)
+            known_verdict(d)
+        except Exception as e:  # noqa: BLE001  one damaged result must not stop the others
+            logging.getLogger("uvicorn.error").warning("warming up %s: %s", d.name, e)
 
 
 def size_of(dataset: Dataset) -> int:
-    """The bytes of a result, counted again once a run, its file or its metrics change: walking every file of
-    every result on each look at the list takes long. Caches beside its runs made since show at the next count."""
-    mtime = lambda name: (f := dataset.path / name).exists() and f.stat().st_mtime_ns
-    try:
-        made_of = (tuple(analysis.stamp(dataset)), mtime("dataset.json"), mtime("status.json"), mtime("analysis.json"))
-    except ValueError:  # a result of an older format, without an experiment to read its runs by: counted each time
-        return folder_size(dataset.path)
-    if (kept := SIZES.get(str(dataset.path))) and kept[0] == made_of:
-        return kept[1]
-    SIZES[str(dataset.path)] = (made_of, size := folder_size(dataset.path))
-    return size
-
-
-VERDICTS: dict[str, tuple[tuple, dict]] = {}  # per result, the verdict and what it was made of
+    """The bytes of a result, counted again once it changed."""
+    entry = _listing(dataset)
+    if "size" not in entry:
+        entry["size"] = folder_size(dataset.path)
+        _keep_listed()
+    return entry["size"]
 
 
 def known_verdict(dataset: Dataset) -> dict | None:
-    """The verdict of a finished result once its summary is made: the list
-    never waits for an analysis, it shows the verdict once one is made. It is
-    kept until a run, the metrics, the result's file or its state change, e.g.
-    after predict_again, so that the list does not read every run each time."""
+    """The verdict of a finished result once its summary is made: the list never waits for an analysis, it shows the
+    verdict once one is made, and keeps it until the result changed, e.g. after predict_again."""
     if dataset.status.get("state") != "finished":
         return None
-    mtime = lambda name: (f := dataset.path / name).exists() and f.stat().st_mtime_ns
-    made_of = (tuple(analysis.stamp(dataset)), mtime("dataset.json"), mtime("status.json"))
-    if (kept := VERDICTS.get(str(dataset.path))) and kept[0] == made_of:
-        return kept[1]
-    if analysis.summary_if_known(dataset) is None:
-        return None
-    try:
-        found = verdict(dataset)
-    except (OSError, ValueError, KeyError):
-        return None
-    VERDICTS[str(dataset.path)] = (made_of, found)
-    return found
+    entry = _listing(dataset)
+    if "verdict" not in entry:
+        if analysis.summary_if_known(dataset) is None:
+            return None
+        try:
+            entry["verdict"] = verdict(dataset)
+        except (OSError, ValueError, KeyError):
+            return None
+        _keep_listed()
+    return entry["verdict"]
 
 
 def series_of(dataset: Dataset, topology: str, scenario: str) -> dict:

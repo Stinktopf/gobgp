@@ -35,6 +35,8 @@ def warm_up() -> None:
     priority, so that no page waits for it, e.g. after a new version of the
     metrics, and the web server keeps its CPU. Runs of a result that runs
     are left to its runner."""
+    from .routes.results import warm_list
+    warm_list()  # the bytes and verdicts of the list of results, anew only where a result or the code changed
     experiments()  # parses every experiment, scenario and topology once for the pages, the large ones take seconds
     try:
         subprocess.run([sys.executable, "-m", "lab.cli", "analyse", "--all"], stdout=subprocess.DEVNULL)

@@ -8,6 +8,9 @@ to rest, forwards without loops at rest, and reaches what BGP reaches with
 the same seed, without black holes BGP has not. On the way to rest it loops
 and holes no longer than BGP, and no router waits without a route."""
 
+import copy
+import functools
+import os
 import re
 import statistics
 
@@ -73,6 +76,38 @@ def cause(message: str) -> tuple[str, str, str]:
     return next((c, title, hint) for c, pattern, title, hint in CAUSES if re.search(pattern, message or ""))
 
 
+def _top_stamp(dataset: Dataset) -> tuple:
+    """What a result is at a glance: the version of the metrics and the files at its top. A run that ends rewrites
+    status.json, its analysis analysis.json, a new answer of the simulator its own file: a run alone changes none of
+    them only while it is not done, and the problems count done runs only."""
+    try:
+        return (analysis.VERSION, tuple(sorted((e.name, e.stat().st_mtime_ns) for e in os.scandir(dataset.path) if e.is_file())))
+    except OSError:
+        return (analysis.VERSION, ())
+
+
+def _kept():
+    """Keeps what a function of a result found until the result changes, for calls without their optional input:
+    pages and lists ask again on every visit and reading every run takes long."""
+    store: dict[str, tuple[tuple, object]] = {}
+
+    def wrap(fn):
+        @functools.wraps(fn)
+        def inner(dataset: Dataset, *given, **named):
+            if given or named or getattr(dataset, "path", None) is None:  # a stand-in of a result has no files
+                return fn(dataset, *given, **named)
+            stamp, key = _top_stamp(dataset), str(dataset.path)
+            if (hit := store.get(key)) and hit[0] == stamp:
+                return copy.deepcopy(hit[1])
+            found = fn(dataset)
+            store[key] = (stamp, found)
+            return copy.deepcopy(found)
+        inner.store = store
+        return inner
+    return wrap
+
+
+@_kept()
 def of(dataset: Dataset, metrics: dict | None = None) -> list[dict]:
     """Every problem of a result, one per run, or per failed check."""
     out = []
@@ -491,6 +526,7 @@ def run_has_digests(run: dict) -> bool:
     return any(e["name"] == "final" and "digests" in e for e in run.get("events", []))
 
 
+@_kept()
 def broken(dataset: Dataset, known: dict | None = None) -> list[dict]:
     """The runs that broke a property. Rest: routes that still changed at the
     end, a final check or an until_stable step that found no rest. At rest:

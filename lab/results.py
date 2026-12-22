@@ -27,7 +27,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from . import cluster, config, scenario, topology
-from .config import ROOT, Experiment, load_yaml, write_atomic
+from .config import ROOT, Experiment, load_yaml, parsed_once, write_atomic
 
 # A sample's next hops can be long: with a table per eBGP neighbor, each prefix names the route sent to every
 # neighbor, half a megabyte on a large router. The csv module stops at 128 KiB by default, for every reader.
@@ -75,6 +75,8 @@ def now() -> str:
     return datetime.now(UTC).isoformat(timespec="seconds")
 
 
+_RUNS: dict = {}  # run.json -> (its stamp, the run)
+_DONE: dict[Path, tuple[tuple, dict]] = {}  # result folder -> (its status and file stamps, done_stamps)
 _STATUSES: dict[Path, tuple[int, str]] = {}  # run.json -> (its stamp, how the run ended)
 
 
@@ -313,7 +315,19 @@ class Dataset:
         return out
 
     def done_stamps(self) -> dict[RunKey, int]:
-        """When each finished run was written, in nanoseconds: one look at each run's file."""
+        """When each finished run was written, in nanoseconds: one look at each run's file. Of a result that does
+        not run, kept until its status or its file change, which every run that ends and every resume do."""
+        if self.status.get("state") == "running":
+            return self._done_stamps()
+        try:
+            seen = tuple((self.path / n).stat().st_mtime_ns for n in ("status.json", "dataset.json") if (self.path / n).exists())
+        except OSError:
+            return self._done_stamps()
+        if (kept := _DONE.get(self.path)) is None or kept[0] != seen:
+            kept = _DONE[self.path] = (seen, self._done_stamps())
+        return dict(kept[1])
+
+    def _done_stamps(self) -> dict[RunKey, int]:
         out = {}
         for key in self.keys():
             try:
@@ -323,7 +337,9 @@ class Dataset:
         return out
 
     def run(self, key: RunKey) -> dict:
-        return json.loads((self.path / key.path / "run.json").read_text())
+        """A finished run as its file holds it, parsed once until the file changes: pages read every run several times
+        per visit. Shared, so never to be changed."""
+        return parsed_once(_RUNS, self.path / key.path / "run.json", lambda f: json.loads(f.read_text()))
 
     def samples(self, key: RunKey) -> list[dict]:
         """The samples of a run, with numbers parsed and missing counters as None:
@@ -346,6 +362,7 @@ class Dataset:
             writer.writerows(samples)
         # run.json marks the run as done, so it is written last.
         write_atomic(directory / "run.json", json.dumps(run, indent=2))
+        _DONE.pop(self.path, None)  # done now, whatever the status says
 
     def write_status(self, status: dict) -> None:
         write_atomic(self.path / "status.json", json.dumps(status, indent=2))

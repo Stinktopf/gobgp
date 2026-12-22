@@ -21,7 +21,7 @@ SETTINGS_FILES = {
     "tokens.lock", "pending.lock", "groups.lock", "cluster-policy.lock", "agents.lock", "web.lock",
 }
 # Locks of analyses, the copy of the pages a started server serves, the sockets of the proxies to the routers.
-SETTINGS_DIRS = {"analysing", "served-static", "proxy"}
+SETTINGS_DIRS = {"analysing", "served-static", "proxy", "cache"}
 SEARCHES = "simulation"  # the searches of the simulator: kept as results are, unless purged
 MODEL_CHECKS = "tla"  # model checks with their specifications: kept as results are, unless purged
 KEPT = {SEARCHES, MODEL_CHECKS, "marks.json"}  # and the stars and notes on results, searches and cases

@@ -12,7 +12,7 @@
 <p class="muted mb-4 text-sm" id="config-verdict"{% if live %} hx-get="/model-checks/{{ check.id }}/config?name={{ config | urlencode }}" hx-trigger="every 10s" hx-select="#config-verdict" hx-swap="outerHTML"{% endif %}>{{ verdict }}{% if result.states is not none %}, {{ "{:,}".format(result.states) }} states{% endif %}{% if result.depth is not none %}, depth {{ result.depth }}{% endif %}{% if result.seconds is not none %}, {{ result.seconds | duration }}{% endif %}.{% if expect %} Expects {{ expect }} violated.{% endif %}</p>
 {{ problem(result.error if outcome == "unexpected" else "") }}
 {% if network %}<div class="card mb-6 p-4">
-  <div data-network="{{ network | tojson | forceescape }}" class="h-56 w-full" role="img" aria-label="The network {{ network.name }}: {{ network.facts }}"></div>
+  <div data-network="{{ network | tojson | forceescape }}" class="pointer-events-none h-56 w-full" role="img" aria-label="The network {{ network.name }}: {{ network.facts }}"></div>
   <p class="muted mt-1 text-sm">{{ network.facts }}</p>
 </div>{% endif %}
 {% if trace %}

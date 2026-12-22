@@ -10,7 +10,9 @@
   const NS = "http://www.w3.org/2000/svg";
   const el = (tag, a, p) => { const e = document.createElementNS(NS, tag); for (const k in a) e.setAttribute(k, a[k]); if (p) p.appendChild(e); return e; };
   const same = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
-  const r = (x) => `r${x}`;
+  let NAMES = null;  // the network's own names of its routers, else r and the index
+  const r = (x) => { const n = NAMES?.[x]; return n === undefined ? `r${x}` : /^\d+$/.test(n) ? `router ${n}` : n; };
+  const short = (x) => NAMES?.[x] ?? `r${x}`;  // on a card or a belt, where a sentence's router 4 is 4
   const mix = (c, f) => { const n = parseInt(c.slice(1), 16), m = (v) => Math.round(v + (255 - v) * f); return "#" + [n >> 16, (n >> 8) & 255, n & 255].map((v) => m(v).toString(16).padStart(2, "0")).join(""); };
   const tint = (c, a) => c + Math.round(a * 255).toString(16).padStart(2, "0");
   // A color light enough to read on the dark bubble.
@@ -310,15 +312,15 @@
         // Why it wins: the reason the route it forwarded on before now loses.
         const prev = (was.in || []).find((v) => v.fate === "best" && v.from !== s.from), now = prev && (rt.in || []).find((v) => v.from === prev.from);
         out.push(e.fate === "best" && now && now.lost && WINS_SELF[now.lost] ? `Forwards on it now: ${WINS_SELF[now.lost]}.` : decision(e));
-        if (e.fate === "best" && now && now.fate !== "best") out.push(now.fate === "admitted" ? `Keeps r${prev.from}'s route as well.` : now.fate === "set aside" ? `Sets r${prev.from}'s route aside.` : `Drops r${prev.from}'s route.`);
-      } else if (s.kind === "refresh") out.push(`Sends r${s.from} its routes again.`);
-      else if (s.kind === "end-of-rib") out.push(`Has all routes of r${s.from} now.`);
+        if (e.fate === "best" && now && now.fate !== "best") out.push(now.fate === "admitted" ? `Keeps ${r(prev.from)}'s route as well.` : now.fate === "set aside" ? `Sets ${r(prev.from)}'s route aside.` : `Drops ${r(prev.from)}'s route.`);
+      } else if (s.kind === "refresh") out.push(`Sends ${r(s.from)} its routes again.`);
+      else if (s.kind === "end-of-rib") out.push(`Has all routes of ${r(s.from)} now.`);
       else if (!rt.best && was.best) out.push("Loses its route. It has nothing to forward on.");
       else if (rt.best && !same(was.best, rt.best)) {
         const b = (rt.in || []).find((v) => v.fate === "best");
         out.push(b ? `Switches to the route of ${r(b.from)}.` : "Switches to another route.");
       }
-      else if ((was.admitted || []).length > (rt.admitted || []).length) out.push(`Keeps forwarding on its route. Drops r${s.from}'s route.`);
+      else if ((was.admitted || []).length > (rt.admitted || []).length) out.push(`Keeps forwarding on its route. Drops ${r(s.from)}'s route.`);
       // Where packets of a neighbor go, when that changes with forwarding by where they came from.
       for (const [j, h] of Object.entries(rt.ingress || {})) {
         const before = ((was.ingress || {})[j] || {}).next_hop;
@@ -330,7 +332,7 @@
           out.push(`Drops ${r(v.from)}'s route too: a withdrawal through the same ASes prunes it until ${r(v.from)} sends it again.`);
       // A route it held without forwarding on it, gone with its sender's withdrawal.
       const held = (was.in || []).find((v) => v.from === s.from && v.path), still = (rt.in || []).find((v) => v.from === s.from && v.path);
-      if (!out.length && held && !still) out.push(held.fate === "pruned" ? `Drops r${s.from}'s pruned route.` : `Drops r${s.from}'s route.`);
+      if (!out.length && held && !still) out.push(held.fate === "pruned" ? `Drops ${r(s.from)}'s pruned route.` : `Drops ${r(s.from)}'s route.`);
       if (!out.length && was.waits && !rt.waits) out.push(rt.best ? "Stops waiting for a refresh." : "Stops waiting for a refresh. It has no route now.");
       if (!out.length && !was.waits && rt.waits) out.push("Has no route it may use now. Waits for a neighbor to send its routes again.");
       if (!out.length && (rt.set_aside || []).length < (was.set_aside || []).length) out.push("Drops a route it had set aside.");
@@ -358,17 +360,17 @@
         withdraw: [f, "Withdraws its prefix. It has no route now."],
         announce: [f, "Announces its prefix again."],
         originate: [f, "Starts to originate the prefix too."],
-        down: [f, v === 2 ? `r${t} drops its packets without notice. The link counts as down.` : v === 1 ? `Its link to r${t} is cut. Both ends keep the routes as stale for now.` : `Its link to r${t} goes down.`],
-        up: [f, `Its link to r${t} comes back. They exchange their routes.`],
+        down: [f, v === 2 ? `${r(t)} drops its packets without notice. The link counts as down.` : v === 1 ? `Its link to ${r(t)} is cut. Both ends keep the routes as stale for now.` : `Its link to ${r(t)} goes down.`],
+        up: [f, `Its link to ${r(t)} comes back. They exchange their routes.`],
         restart: [f, v === 1 ? "Restarts gracefully. Its peers keep its routes for now." : "Restarts and forgets all its routes."],
-        expire: [f, `The restart time of its link to r${t} ends. The stale routes go.`],
-        prepend: [f, `Adds its AS ${v} more times on routes to r${t}.`],
+        expire: [f, `The restart time of its link to ${r(t)} ends. The stale routes go.`],
+        prepend: [f, `Adds its AS ${v} more times on routes to ${r(t)}.`],
         "prepend-all": [f, `Adds its AS ${v} more times on routes to other ASes.`],
-        "local-pref": [t, v ? `Sets local preference ${v} on routes from r${f}.` : `Sets local preference back to the default on routes from r${f}.`],
+        "local-pref": [t, v ? `Sets local preference ${v} on routes from ${r(f)}.` : `Sets local preference back to the default on routes from ${r(f)}.`],
         expect: [f, "The lab checks the routes here. Nothing changes."],
-        igp: [f, v ? `Its link to r${t} inside the AS gets cost ${v}.` : `Its link to r${t} inside the AS goes away.`],
-        "deny-export": [f, v ? `Stops sending routes to r${t}.` : `Sends routes to r${t} again.`],
-        "deny-import": [t, v ? `Stops taking routes from r${f}.` : `Takes routes from r${f} again.`],
+        igp: [f, v ? `Its link to ${r(t)} inside the AS gets cost ${v}.` : `Its link to ${r(t)} inside the AS goes away.`],
+        "deny-export": [f, v ? `Stops sending routes to ${r(t)}.` : `Sends routes to ${r(t)} again.`],
+        "deny-import": [t, v ? `Stops taking routes from ${r(f)}.` : `Takes routes from ${r(f)} again.`],
       }[ev.kind] || [f, `Change from outside: ${ev.kind}.`];
       return E;
     }
@@ -421,6 +423,7 @@
   }
 
   function mount(parts, inst, T) {
+    NAMES = inst.names || null;
     if (current) current.destroy();
     const svg = parts.svg, m = model(inst, T);
     const {
@@ -558,7 +561,7 @@
         const rel = relation(a, b), mid = at(geo(a, b, 0), 0.5), g = geo(a, b, 0);
         if (!rel) continue;
         // Provider to customer: named at the customer's end. Peers and siblings: at the middle.
-        const text = rel === "customer" ? `${r(b)} customer of ${r(a)}` : rel === "provider" ? `${r(a)} customer of ${r(b)}` : rel === "peer" ? "peers" : "siblings";
+        const text = rel === "customer" ? `${short(b)} customer of ${short(a)}` : rel === "provider" ? `${short(a)} customer of ${short(b)}` : rel === "peer" ? "peers" : "siblings";
         tag({ ...g, x0: mid[0], y0: mid[1], x1: mid[0], y1: mid[1] }, 0, text);
       }
       // Messages on their way, all moving on together by their share of the way done, a later one behind.
@@ -596,7 +599,7 @@
         if (x === opts.pulse) el("rect", { x: cx - M, y: top, width: 2 * M, height: H, rx: 11, fill: "none", stroke: c, "stroke-width": 6, class: "pulse" }, svg);
         el("rect", { x: cx - M, y: top, width: 2 * M, height: H, rx: 12, fill: C.card, stroke: hot.has(x) ? C.rose : on || rt.waits ? c : C.faint,
           "stroke-width": hot.has(x) ? 2.5 : 2, ...(on || rt.waits ? {} : { "stroke-dasharray": "5 4" }) }, g);
-        el("text", { x: cx, y: top + 24, "text-anchor": "middle", "font-size": 18, "font-weight": 600, fill: on || rt.waits ? c : C.faint }, g).textContent = r(x);
+        el("text", { x: cx, y: top + 24, "text-anchor": "middle", "font-size": 18, "font-weight": 600, fill: on || rt.waits ? c : C.faint }, g).textContent = NAMES?.[x] && /^\d+$/.test(NAMES[x]) ? `router ${NAMES[x]}` : short(x);
         const label = (t, y, col) => { el("text", { x: cx, y, "text-anchor": "middle", "font-size": 13.5, "font-weight": 500, fill: col || C.muted }, g).textContent = t; };
         if (x === ORIGIN) {
           label(on ? "origin of the prefix" : k >= 0 ? "prefix gone" : "no route", cy + 8);
@@ -619,7 +622,7 @@
           if (!v.export) continue;
           const gq = geo(x, +j, LANE), [tx, ty] = at(gq, 0.16), sent = offer(k, x, +j), tg = el("g", {}, svg);
           const lx = tx + gq.nx * 20, ly = ty + gq.ny * 20;
-          el("text", { x: lx, y: ly - 11, "text-anchor": "middle", "font-size": 13.5, "font-weight": 600, fill: C.muted, stroke: C.card, "stroke-width": 3, "paint-order": "stroke" }, tg).textContent = `${OBGP ? "threshold for" : "for"} r${j}${sent ? "" : ", not sent"}`;
+          el("text", { x: lx, y: ly - 11, "text-anchor": "middle", "font-size": 13.5, "font-weight": 600, fill: C.muted, stroke: C.card, "stroke-width": 3, "paint-order": "stroke" }, tg).textContent = `${OBGP ? "threshold for" : "for"} ${r(j)}${sent ? "" : ", not sent"}`;
           chipRow(tg, [ASN[x], ...bare(v.export)], lx, ly - 9, (v.export.length + 1) * 25);
         }
         if ((inst.ibgp || []).some((b) => (b.reflectors || []).includes(x))) el("text", { x: cx - M + 9, y: top + 15, "font-size": 13.5, "font-weight": 700, fill: C.role }, g).textContent = "RR";

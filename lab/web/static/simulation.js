@@ -8,6 +8,8 @@
   const example = JSON.parse(document.getElementById("sim-example").textContent);
   const inst = example.instance, finding = example.finding;
   const n = inst.routers, origin = inst.origin ?? 0;
+  // A router by the network's own name where it gives names, as a model checker numbers them, else r and its index.
+  const nm = (i) => { const x = inst.names?.[i]; return x === undefined ? `r${i}` : /^\d+$/.test(x) ? `router ${x}` : x; };
   // The modes that show the problem on this network, each with the routers it affects.
   const perMode = JSON.parse(root.dataset.modes), affected = new Set(Object.keys(perMode));
   const hitOf = (mode) => new Set(perMode[mode]?.routers || []);
@@ -21,8 +23,8 @@
   const members = {};
   for (let r = 0; r < n; r++) (members[asNumber(asIndex(r))] ||= []).push(r);
   // An AS of one router named with its router, as the routes name it: "AS 65004 (router 3)".
-  const asName = (asn) => (members[asn] && members[asn].length === 1 ? `AS ${esc(asn)} (r${members[asn][0]})` : `AS ${esc(asn)}`);
-  const hop = (asn) => (members[asn] && members[asn].length === 1 ? `r${members[asn][0]}` : asn === 0 ? "the confederation" : `AS ${asn}`);
+  const asName = (asn) => (members[asn] && members[asn].length === 1 ? `AS ${esc(asn)} (${nm(members[asn][0])})` : `AS ${esc(asn)}`);
+  const hop = (asn) => (members[asn] && members[asn].length === 1 ? `${nm(members[asn][0])}` : asn === 0 ? "the confederation" : `AS ${asn}`);
   const poison = inst.origin_poison || [];
   // An aggregate's AS_SET ends every path: the facts name it once, the routes leave it out.
   const originSet = [...(inst.origin_set || [])].sort((a, b) => a - b);
@@ -50,7 +52,7 @@
   // The pure OBGP modes of lab/modes.py: one table, every router OBGP.
   const PURE_OBGP = JSON.parse(document.getElementById("pure-modes").textContent).filter((m) => m !== "bgp");
   // Routers as the map names them: r1, "r1, r2 and r3".
-  const routers = (list) => (list.length === 1 ? `r${list[0]}` : `${list.slice(0, -1).map((i) => `r${i}`).join(", ")} and r${list[list.length - 1]}`);
+  const routers = (list) => (list.length === 1 ? `${nm(list[0])}` : `${list.slice(0, -1).map((i) => `${nm(i)}`).join(", ")} and ${nm(list[list.length - 1])}`);
   const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
   const has = (list, p) => list.some((q) => same(q, p));
   const plain = (mode) => mode === "bgp" || mode === "bgp-pn";  // BGP's decision, with one table or one per neighbor
@@ -66,10 +68,10 @@
   function reason(r, i) {
     const best = (r.in || []).find((x) => x.fate === "best"), others = (r.in || []).filter((x) => x.fate === "admitted");
     // A route server passes on its clients' routes: the route named, not the server's.
-    const whose = !best ? "its route" : best.over === "rs" ? `the route ${route(r.best)} from route server r${best.from}` : `r${best.from}'s route`;
-    const knows = !best ? `r${i} holds ${route(r.best)}` : others.length ? `r${i} prefers ${whose}` : `r${i} only knows ${whose}`;
+    const whose = !best ? "its route" : best.over === "rs" ? `the route ${route(r.best)} from route server ${nm(best.from)}` : `${nm(best.from)}'s route`;
+    const knows = !best ? `${nm(i)} holds ${route(r.best)}` : others.length ? `${nm(i)} prefers ${whose}` : `${nm(i)} only knows ${whose}`;
     const to = forwardOf(r, i);
-    return to !== r.next_hop && r.next_hop >= 0 ? `${knows} but reaches r${r.next_hop} only through r${to}` : knows;
+    return to !== r.next_hop && r.next_hop >= 0 ? `${knows} but reaches ${nm(r.next_hop)} only through ${nm(to)}` : knows;
   }
 
   const forwardOf = (r, i) => (r.forward !== undefined ? r.forward : r.next_hop);
@@ -87,14 +89,14 @@
     return {
       withdraw: "the origin withdraws the prefix",
       announce: "the origin announces the prefix again",
-      down: `link r${a}–r${b} fails`,
-      up: `link r${a}–r${b} comes back`,
-      prepend: `r${a} prepends ${v}× towards r${b}`,
-      "prepend-all": `r${a} prepends ${v}× towards all`,
-      "local-pref": `r${b} sets local preference ${e.value ? v : "back"} for routes from r${a}`,
-      igp: `IGP cost of link r${a}–r${b} becomes ${v}`,
-      "deny-export": `r${a} ${on} filtering what it sends r${b}`,
-      "deny-import": `r${b} ${on} rejecting what r${a} sends`,
+      down: `link ${nm(a)}–${nm(b)} fails`,
+      up: `link ${nm(a)}–${nm(b)} comes back`,
+      prepend: `${nm(a)} prepends ${v}× towards ${nm(b)}`,
+      "prepend-all": `${nm(a)} prepends ${v}× towards all`,
+      "local-pref": `${nm(b)} sets local preference ${e.value ? v : "back"} for routes from ${nm(a)}`,
+      igp: `IGP cost of link ${nm(a)}–${nm(b)} becomes ${v}`,
+      "deny-export": `${nm(a)} ${on} filtering what it sends ${nm(b)}`,
+      "deny-import": `${nm(b)} ${on} rejecting what ${nm(a)} sends`,
     }[e.kind] || esc(e.kind);
   }
 
@@ -204,9 +206,9 @@
     const best = (r.in || []).find((x) => x.fate === "best"), link = (r.in || []).find((x) => x.from === j);
     const worst = !plain(t.mode) && r.exported && (r.in || []).find((x) => x.path && ["best", "admitted"].includes(x.fate) && same(listOf(x.path), listOf(r.exported)));
     const src = worst || best, other = src && src !== best ? `it offers ${route(src.path)}, the worst path it admitted, which` : "";
-    if (src && src.from === j) return other ? `${other} came from r${j}` : "back to its source";
+    if (src && src.from === j) return other ? `${other} came from ${nm(j)}` : "back to its source";
     if (link && link.over === "ibgp") return src && src.over === "ibgp"
-      ? `${other || "its route"} came over iBGP${reflectors.has(i) ? `, and neither r${src.from} nor r${j} is its client` : " and goes to no other iBGP peer"}` : "";
+      ? `${other || "its route"} came over iBGP${reflectors.has(i) ? `, and neither ${nm(src.from)} nor ${nm(j)} is its client` : " and goes to no other iBGP peer"}` : "";
     if (filterOn(t, k, "deny-export", i, j)) return "its export filter drops it";
     if (!t.mode.endsWith("-pn")) return "";
     // A table per neighbor holds no path from that neighbor, nor one through its AS.
@@ -215,11 +217,11 @@
     // The policy towards j that keeps the others out of that table.
     const x = (inst.sessions || []).find((y) => (y.from ?? 0) === i && (y.to ?? 0) === j) || {}, rel = relationOf(i, j);
     const tagged = (inst.sessions || []).some((y) => y.tag === `0:${asNumber(asIndex(j))}`);
-    const note = x.deny_via ? `, as it sends r${j} no path through ${asName(x.deny_via)}`
-      : ["provider", "peer"].includes(rel) ? `, as r${j} is its ${rel} and gets only customer routes`
-      : tagged ? `, as a community keeps tagged paths from r${j}` : "";
-    return paths.length && paths.every((p) => p.some((a) => theirs.includes(a))) ? `every path it holds runs through r${j}'s AS`
-      : !paths.length ? `its only paths come from r${j}` : `no path in its table for r${j}${note}`;
+    const note = x.deny_via ? `, as it sends ${nm(j)} no path through ${asName(x.deny_via)}`
+      : ["provider", "peer"].includes(rel) ? `, as ${nm(j)} is its ${rel} and gets only customer routes`
+      : tagged ? `, as a community keeps tagged paths from ${nm(j)}` : "";
+    return paths.length && paths.every((p) => p.some((a) => theirs.includes(a))) ? `every path it holds runs through ${nm(j)}'s AS`
+      : !paths.length ? `its only paths come from ${nm(j)}` : `no path in its table for ${nm(j)}${note}`;
   }
   // A path's length as OBGP's order counts it: the confederation's hops and an aggregate's AS_SET as one hop at most.
   const hopsOf = (p) => {
@@ -255,24 +257,24 @@
       const offered = named(full(rx, rx.exported) || rx.best), only = route(rx.best) === "own prefix" ? "" : "only ";
       if (sent && !sent.path && sent.not === "nothing to offer") {
         const none = nothingFor(t, at, x, h);
-        return none ? `r${x} ${only ? `uses ${route(rx.best)}` : "has the prefix"} but sends r${h} nothing: ${none}.${theirs}` : `r${x} has nothing to offer r${h}.${theirs}`;
+        return none ? `${nm(x)} ${only ? `uses ${route(rx.best)}` : "has the prefix"} but sends ${nm(h)} nothing: ${none}.${theirs}` : `${nm(x)} has nothing to offer ${nm(h)}.${theirs}`;
       }
       if (sent && !sent.path) {
         // The rule behind it, concrete where the network says it.
         const x0 = (inst.sessions || []).find((y) => (y.from ?? 0) === x && (y.to ?? 0) === h) || {};
         const c = confedOf(h), path = full(rx, rx.exported) || [];
-        const concrete = sent.not === "the export filter drops it" && x0.deny_via ? `but it sends r${h} no path through ${asName(x0.deny_via)}`
-          : sent.not === "the relation forbids it" && relationOf(x, h) ? `but r${h} is its ${relationOf(x, h)} and gets only customer routes` : "";
-        const stop = concrete || { "the export filter drops it": "and its export filter drops that", "the relation forbids it": `which it may not pass to r${h}`,
-          "a community withholds it": `which a community keeps from r${h}`,
-          "its AS is in the path": c && path.includes(c.id) ? `which runs through r${h}'s confederation ${c.id}` : `which runs through r${h}'s AS`,
-          "back to its source": `which came from r${h}`, "the session is down": `but its link to r${h} is down` }[sent.not] || `but ${esc(sent.not)}`;
-        return `r${x} offers ${only}${offered}, ${stop}.${theirs}`;
+        const concrete = sent.not === "the export filter drops it" && x0.deny_via ? `but it sends ${nm(h)} no path through ${asName(x0.deny_via)}`
+          : sent.not === "the relation forbids it" && relationOf(x, h) ? `but ${nm(h)} is its ${relationOf(x, h)} and gets only customer routes` : "";
+        const stop = concrete || { "the export filter drops it": "and its export filter drops that", "the relation forbids it": `which it may not pass to ${nm(h)}`,
+          "a community withholds it": `which a community keeps from ${nm(h)}`,
+          "its AS is in the path": c && path.includes(c.id) ? `which runs through ${nm(h)}'s confederation ${c.id}` : `which runs through ${nm(h)}'s AS`,
+          "back to its source": `which came from ${nm(h)}`, "the session is down": `but its link to ${nm(h)} is down` }[sent.not] || `but ${esc(sent.not)}`;
+        return `${nm(x)} offers ${only}${offered}, ${stop}.${theirs}`;
       }
       // A path sent and not yet delivered: the receiver still holds what came before, or nothing.
       if (sent && sent.path && !(got && same(got.path, sent.path))) {
         const comes = t.steps.findIndex((y, k) => k >= at && y.from === x && y.to === h && y.kind === "update");
-        return `r${x} sends r${h} ${sentRoute(x, sent.path)}, which has not reached it yet${comes >= 0 ? ` and arrives at step ${comes + 1}` : ""}.${theirs}`;
+        return `${nm(x)} sends ${nm(h)} ${sentRoute(x, sent.path)}, which has not reached it yet${comes >= 0 ? ` and arrives at step ${comes + 1}` : ""}.${theirs}`;
       }
       const fate = got && got.fate !== "none" ? got.fate : "";
       const aside = fate === "set aside" ? asideWhy(t, s.routers[h], got.path) : "";
@@ -280,22 +282,22 @@
       const by = fate === "pruned" && t.steps.slice(0, at).map((y, k) => [y, k + 1]).reverse()
         .find(([y]) => y.kind === "withdraw" && y.to === h && y.from !== x && ((y.routers[h].in || []).find((o) => o.from === x) || {}).fate === "pruned");
       const told = { "set aside": `sets aside${aside ? `, ${aside}` : ""}`, filtered: "rejects with its import filter", loop: "rejects, as its own AS is in it",
-        pruned: `pruned ${by ? `when r${by[0].from} withdrew a path through the same ASes at step ${by[1]}` : "after a withdrawal"}: hard pruning takes it back only once r${x} sends it anew`, dropped: "does not keep" }[fate];
-      return `r${x} sends r${h} ${sentRoute(x, sent ? sent.path : rx.exported)}, which r${h} ${told || "does not admit"}.${theirs}`;
+        pruned: `pruned ${by ? `when ${nm(by[0].from)} withdrew a path through the same ASes at step ${by[1]}` : "after a withdrawal"}: hard pruning takes it back only once ${nm(x)} sends it anew`, dropped: "does not keep" }[fate];
+      return `${nm(x)} sends ${nm(h)} ${sentRoute(x, sent ? sent.path : rx.exported)}, which ${nm(h)} ${told || "does not admit"}.${theirs}`;
     };
     const nearOf = (h) => neighbors(h).filter((x) => s.routers[x].best !== null && s.routers[x].next_hop !== h);
     const lacking = (who) => who.map((h) => {
       const holding = neighbors(h).filter((x) => s.routers[x].best !== null), near = nearOf(h), through = holding.filter((x) => !near.includes(x));
-      const back = through.length ? `${cap(routers(through))} reach${through.length > 1 ? "" : "es"} the prefix through r${h} itself.` : "";
+      const back = through.length ? `${cap(routers(through))} reach${through.length > 1 ? "" : "es"} the prefix through ${nm(h)} itself.` : "";
       if (near.length) return [...near.map((x) => offer(x, h)), back].filter(Boolean).join(" ");
-      return back || `No neighbor of r${h} has a route.`;
+      return back || `No neighbor of ${nm(h)} has a route.`;
     }).join(" ");
     // What the step did that shows the problem: the event, a withdrawal and why its sender sent it, or the path that came.
     const trigger = () => {
       if (s.kind === "event") return `${cap(event(s.event))}.`;
       // Why it withdraws, unless what it offers now says so below.
       const said = nearOf(s.to).includes(s.from) ? "" : withdrawWhy(t, at);
-      if (s.kind === "withdraw") return `r${s.from} withdraws its route from r${s.to}${said ? `: ${said}` : ""}.`;
+      if (s.kind === "withdraw") return `${nm(s.from)} withdraws its route from ${nm(s.to)}${said ? `: ${said}` : ""}.`;
       return "";
     };
     switch (finding.kind) {
@@ -311,15 +313,15 @@
         const w = s.routers.findIndex((r) => r.waits && r.best === null);
         if (w < 0) return "";
         const kept = (s.routers[w].in || []).filter((x) => x.fate === "set aside"), aside = kept.map((x) => x.path);
-        if (!aside.length) return `r${w} lost its route and has no other. It waits for a refresh.`;
+        if (!aside.length) return `${nm(w)} lost its route and has no other. It waits for a refresh.`;
         // A withdrawal sets aside every path through the withdrawn one, refresh pruning; else OBGP's order keeps them out.
         const before = at > 1 ? ((t.steps[at - 2].routers[w].in || []).find((x) => x.from === s.from) || {}).path : null;
         const gone = s.kind === "withdraw" && s.to === w && before && before.length ? before : null;
         const through = (p) => gone && p.some((_, k) => same(p.slice(k, k + gone.length), gone));
-        const list = kept.map((x) => `${route(x.path)} from r${x.from}`).join(" and ");
-        if (aside.every(through)) return `r${w} lost its route ${route(gone)} and sets ${list} aside, as ${aside.length > 1 ? "they run" : "it runs"} through the path withdrawn. It waits for a refresh to get ${aside.length > 1 ? "them" : "it"} again.`;
+        const list = kept.map((x) => `${route(x.path)} from ${nm(x.from)}`).join(" and ");
+        if (aside.every(through)) return `${nm(w)} lost its route ${route(gone)} and sets ${list} aside, as ${aside.length > 1 ? "they run" : "it runs"} through the path withdrawn. It waits for a refresh to get ${aside.length > 1 ? "them" : "it"} again.`;
         const offered = t.steps.slice(0, at - 1).map((x) => full(x.routers[w], x.routers[w].exported)).filter((p) => p !== null).pop();
-        return `r${w} lost its route and sets ${list} aside, as OBGP admits only a path shorter than the one it offered last${offered ? ` (${route(offered)})` : ""}. It waits for a refresh.`;
+        return `${nm(w)} lost its route and sets ${list} aside, as OBGP admits only a path shorter than the one it offered last${offered ? ` (${route(offered)})` : ""}. It waits for a refresh.`;
       }
       case "transient-loop": case "loop": {
         const loop = s.loop && s.loop.length ? s.loop : [...hitOf(t.mode)];
@@ -328,7 +330,7 @@
         // Any of the routes it offers counts (a route server offers several), and it must have offered it when it sent it.
         const offers = (r) => (r.out || []).some((o) => o.to === s.to && o.path && route(behind(s.from, o.path)) === route(behind(s.from, s.path)));
         const stale = s.kind === "update" && s.sent < at - 1 && !offers(s.routers[s.from]) && (!s.sent || offers(t.steps[s.sent - 1].routers[s.from]))
-          ? `r${s.to} takes ${route(s.path)} from a message r${s.from} sent ${s.sent ? `at step ${s.sent}` : "at the start"}, before r${s.from}'s offer changed. ` : "";
+          ? `${nm(s.to)} takes ${route(s.path)} from a message ${nm(s.from)} sent ${s.sent ? `at step ${s.sent}` : "at the start"}, before ${nm(s.from)}'s offer changed. ` : "";
         // Under NS-BGP a router sends a packet on the route it offers the router the packet came from: the loop told that way.
         if (s.routers.some((r) => r.ingress)) {
           const walk = ingressLoop(s, loop);
@@ -355,7 +357,7 @@
           const r = s.routers[i], sent = ((r.out || []).find((o) => o.to === prev) || {}).path, to = forwardOf(r, i);
           if (sent && !same(sent.slice(1), r.best) && to >= 0 && to !== i) {
             const rel = relationOf(i, to);
-            return `r${i} sends r${prev} ${route(sent.slice(1))} but forwards its packets on ${route(r.best)} to r${to}${rel ? `, its ${rel}` : ""}.`;
+            return `${nm(i)} sends ${nm(prev)} ${route(sent.slice(1))} but forwards its packets on ${route(r.best)} to ${nm(to)}${rel ? `, its ${rel}` : ""}.`;
           }
         }
         return "";
@@ -367,13 +369,13 @@
         const paths = who.map((i) => sent(i).slice(1));
         if (who.length < 2 || paths.every((p) => same(p, paths[0]))) return "";
         const why = PURE_OBGP.includes(t.mode) ? ": each offers the worst path it admitted" : "";
-        return `${cap(who.map((i, k) => `r${i} sends ${route(paths[k])}`).join(", "))}, though one AS${why}.`;
+        return `${cap(who.map((i, k) => `${nm(i)} sends ${route(paths[k])}`).join(", "))}, though one AS${why}.`;
       }
       case "no-convergence": {
         // Preferences that point round: set by policy, or by the relations, where a leak hands a provider its customer's route.
-        const prefs = (inst.sessions || []).filter((x) => x.local_pref).map((x) => `r${x.to ?? 0} prefers routes from r${x.from ?? 0}`);
+        const prefs = (inst.sessions || []).filter((x) => x.local_pref).map((x) => `${nm(x.to ?? 0)} prefers routes from ${nm(x.from ?? 0)}`);
         const leaks = (inst.leakers || []).map((l) => [l, neighbors(l).filter((p) => relationOf(p, l) === "customer")]).filter(([, ps]) => ps.length)
-          .map(([l, ps]) => `r${l} leaks routes to its provider${ps.length > 1 ? "s" : ""} ${ps.join(" and ")}, which prefer${ps.length > 1 ? "" : "s"} routes from customers`);
+          .map(([l, ps]) => `${nm(l)} leaks routes to its provider${ps.length > 1 ? "s" : ""} ${ps.join(" and ")}, which prefer${ps.length > 1 ? "" : "s"} routes from customers`);
         const all = [...leaks, ...prefs];
         return all.length ? `${cap(all.join(", "))}, so each takes its neighbor's path, which then changes again.` : "";
       }
@@ -389,7 +391,7 @@
         const r = s.routers[at], key = `${at} ${came}`;
         if (seen.has(key)) {
           const round = hops.slice(seen.get(key));
-          const told = round.map(([a, c, b]) => (c === null ? `r${a} sends its own packets to ${b}` : `r${a} sends packets from ${c} on to ${b}`));
+          const told = round.map(([a, c, b]) => (c === null ? `${nm(a)} sends its own packets to ${b}` : `${nm(a)} sends packets from ${c} on to ${b}`));
           return `${cap(told.join(", "))}, and round again: under NS-BGP a router sends a packet on the route it offers the router the packet came from.`;
         }
         seen.set(key, hops.length);
@@ -411,10 +413,10 @@
     if (st.kind !== "withdraw" || !st.sent) return "";
     const r = t.steps[st.sent - 1].routers[st.from], o = (r.out || []).find((x) => x.to === st.to);
     if (r.best === null || !o || o.path) return "";
-    if (o.not === "back to its source") return `its route comes from r${st.to} now`;
+    if (o.not === "back to its source") return `its route comes from ${nm(st.to)} now`;
     if (o.not === "nothing to offer") {
       const none = nothingFor(t, st.sent, st.from, st.to);
-      return none === "back to its source" ? `its route comes from r${st.to} now` : none;
+      return none === "back to its source" ? `its route comes from ${nm(st.to)} now` : none;
     }
     return notWhy(st.from, st.to, o.not, full(r, r.exported) || r.best);
   }
@@ -432,7 +434,7 @@
     if (not === "the export filter drops it" && x.deny_via) return `no path through ${asName(x.deny_via)}`;
     if (not === "the export filter drops it" && x.deny_export) return "it sends it nothing";
     if (not === "the relation forbids it" && relationOf(i, j)) return `a ${relationOf(i, j)} gets only customer routes`;
-    if (not === "its AS is in the path") return confedOf(j) && (path || []).includes(confedOf(j).id) ? `the path runs through r${j}'s confederation ${confedOf(j).id}` : `the path runs through r${j}'s AS`;
+    if (not === "its AS is in the path") return confedOf(j) && (path || []).includes(confedOf(j).id) ? `the path runs through ${nm(j)}'s confederation ${confedOf(j).id}` : `the path runs through ${nm(j)}'s AS`;
     if (not === "the session is down") return "the link is down";
     if (not === "the export filter drops it") return "its export filter drops it";
     return esc(not);

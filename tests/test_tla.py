@@ -360,7 +360,8 @@ def test_a_finding_is_checked_in_every_order_with_the_templates_of_the_newest_ch
     cfg = tla.file_text(check_id, f"cfg/{name}-obgp-rp-pn.cfg")
     assert 'PerNeighbor=TRUE Pruning="refresh"' in cfg and cfg.endswith(f"\\* network: {name}\n\\* mode: obgp-rp-pn\n")
     assert tla.file_text(check_id, "OBGP.tla").startswith("---- MODULE OBGP")
-    assert json.loads(tla.file_text(check_id, f"networks/{name}.json"))["names"] == ["1", "2", "3", "4"]
+    net = json.loads(tla.file_text(check_id, f"networks/{name}.json"))
+    assert net["names"] == ["r0", "r1", "r2", "r3"] and net["numbers"] == [1, 2, 3, 4]
     page = client.get(f"/simulation/{search_id}/{case_id}").text
     assert "In the model" in page and "Open the model check" in page and f"config?name=cfg/{name}-obgp-rp.cfg" in page
     assert f"/simulation/{search_id}/{case_id}" in client.get(f"/model-checks/{check_id}").text

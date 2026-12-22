@@ -329,7 +329,9 @@ def from_case(search_id: str, case_id: int, hours: float = HOURS, by: str | None
     except (KeyError, ValueError) as e:
         raise ValueError(f"The templates of check {src} name what a network does not give: {e}.") from None
     net = {k: v for k, v in inst.items() if k in MODEL_KEYS - {"family", "seed", "asns", "router_ids"}}
-    got[f"networks/{name}.json"] = json.dumps({**net, "names": [str(i + 1) for i in range(inst["routers"])]}, indent=1)
+    # The finding's names as the simulator's map writes them, the specification's numbers beside them.
+    got[f"networks/{name}.json"] = json.dumps({**net, "names": [f"r{i}" for i in range(inst["routers"])],
+                                               "numbers": list(range(1, inst["routers"] + 1))}, indent=1)
     return start(got, spec, sorted(n for n in got if n.endswith(".cfg")), hours, by=by,
                  source={"search": search_id, "case": case_id, "spec": src})
 
@@ -856,10 +858,11 @@ def _queues(inbox) -> dict[tuple[int, int], list]:
     return {(u, x): _at(_at(inbox, u), x) for u in keys for x in (range(1, len(_at(inbox, u)) + 1) if isinstance(_at(inbox, u), list) else _at(inbox, u).keys())}
 
 
-def order(text: str, var: str, names: list[str]) -> tuple[list[dict], list[dict]]:
-    """The order of a counterexample for the simulator, routers as the network names them, and per step what the
-    model did: kind (deliver, event or refresh), from, to and the message as the simulator records one."""
-    at = {name: i for i, name in enumerate(names)}
+def order(text: str, var: str, numbers: list[int]) -> tuple[list[dict], list[dict]]:
+    """The order of a counterexample for the simulator, routers by their index in the network, numbers the
+    specification's number of each, and per step what the model did: kind (deliver, event or refresh), from, to and
+    the message as the simulator records one."""
+    at = {str(n): i for i, n in enumerate(numbers)}
     steps, model, before = [], [], None
     for st in _states(text):
         if st.get("back"):
@@ -929,25 +932,38 @@ def play(check_id: str, cfg: str) -> dict:
     text = file_text(check_id, cfg)
     mode, var = MODE.search(text)[1], DELIVERIES.search(text)[1]
     inst = json.loads(file_text(check_id, f"networks/{NETWORK.search(text)[1]}.json"))
-    steps, model = order(log(check_id, cfg, lines=100000), var, inst.get("names") or [str(i) for i in range(inst["routers"])])
-    run = {k: v for k, v in inst.items() if k != "names"}
+    steps, model = order(log(check_id, cfg, lines=100000), var, numbers(inst))
+    run = {k: v for k, v in inst.items() if k not in ("names", "numbers")}
     with simulation._REPLAY:
         played = simulate.trace({**run, "seed": 1, "order": steps}, mode)
     played["compare"] = compare(model, played, inst.get("asns"))
     played["model"], played["names"] = model, inst.get("names")
-    played["verdict"] = verdict(played["compare"], inst.get("asns"))
+    played["verdict"] = verdict(played["compare"], inst.get("asns"), inst.get("names"))
     if played["verdict"]["agree"]:
         best = (played.get("result") or {}).get("best") or []
-        without = [f"r{i}" for i, b in enumerate(best) if b is None and i != inst.get("origin", 0)]
+        without = [shown(inst.get("names"), i) for i, b in enumerate(best) if b is None and i != inst.get("origin", 0)]
         if without:
             names = without[0] if len(without) == 1 else ", ".join(without[:-1]) + " and " + without[-1]
             played["verdict"]["why"] += f" At its end {names} {'has' if len(without) == 1 else 'have'} no route."
     return played
 
 
-def verdict(c: dict, asns: list[int] | None = None) -> dict:
+def numbers(inst: dict) -> list[int]:
+    """The specification's number of each router of a network: numbers where the lab wrote them beside its own
+    names, else the names themselves, as gen.sh writes them."""
+    return inst.get("numbers") or [int(x) for x in inst.get("names") or range(1, inst["routers"] + 1)]
+
+
+def shown(names: list[str] | None, i: int) -> str:
+    """A router as the map names it: the network's name, router and a number for a bare number, else r and its index."""
+    if not names or i >= len(names):
+        return f"r{i}"
+    return f"router {names[i]}" if names[i].isdigit() else names[i]
+
+
+def verdict(c: dict, asns: list[int] | None = None, names: list[str] | None = None) -> dict:
     """What the page says of a comparison, routers as the simulator's map names them."""
-    hop = lambda a: f"r{asns.index(a) if asns and a in asns else a - 65001}"
+    hop = lambda a: shown(names, asns.index(a) if asns and a in asns else a - 65001)
     def said(kind, path):
         if kind == "update":
             return f"an update via {'→'.join(hop(a) for a in path)}" if path else "an update"
@@ -958,10 +974,10 @@ def verdict(c: dict, asns: list[int] | None = None) -> dict:
                 "why": f"GoBGP's decision code takes every one of the {c['steps']} steps of the counterexample as the model does."}
     m, code = c["model"], c["code"]
     want = said(m["message"], [65001 + r if not asns else asns[r] for r in m["path"]]) if m["kind"] == "deliver" else "an event"
-    where = f"from r{m['from']} to r{m['to']}" if m["kind"] == "deliver" else ""
+    where = f"from {shown(names, m['from'])} to {shown(names, m['to'])}" if m["kind"] == "deliver" else ""
     got = said(code["kind"], code["path"]) if code else (c.get("reason") or "nothing").replace("nothing to deliver", "has nothing to deliver")
     got = got if code is None else f"delivers {got}"
-    got = re.sub(r"from (\d+) to (\d+)", lambda x: f"from r{x[1]} to r{x[2]}", got)
+    got = re.sub(r"from (\d+) to (\d+)", lambda x: f"from {shown(names, int(x[1]))} to {shown(names, int(x[2]))}", got)
     return {"agree": False, "label": "Model and code differ", "steps": f"{n} of the counterexample's steps alike",
             "why": f"After {n} alike, the model delivers {want} {where}, while the code {got}.".replace("  ", " ")}
 

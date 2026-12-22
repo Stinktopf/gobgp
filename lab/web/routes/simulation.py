@@ -223,7 +223,7 @@ def model_play(request: Request, check_id: str, name: str = ""):
         return RedirectResponse(with_error(f"/model-checks/{check_id}/config?name={name}", why), status_code=303)
     text = tla.file_text(check_id, name)
     net = json.loads(tla.file_text(check_id, f"networks/{tla.NETWORK.search(text)[1]}.json"))
-    inst = {k: v for k, v in net.items() if k != "names"}
+    inst = {k: v for k, v in net.items() if k != "numbers"}
     return render(request, "model-play.html", nav="model-checks", check=entry, config=name, mode=tla.MODE.search(text)[1],
                   label=name.removeprefix("cfg/").removesuffix(".cfg"), names=net.get("names") or [],
                   example={"instance": inst, "finding": {"kind": "model", "mode": tla.MODE.search(text)[1], "detail": ""}})

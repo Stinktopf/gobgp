@@ -358,10 +358,63 @@ def test_a_finding_is_checked_in_every_order_with_the_templates_of_the_newest_ch
     assert entry["configs"] == [f"cfg/{name}-obgp-rp-pn.cfg", f"cfg/{name}-obgp-rp.cfg"]
     assert f"{name}_CP == {{<<1,2>>,<<1,3>>,<<2,4>>}}" in tla.file_text(check_id, "MC.tla")
     cfg = tla.file_text(check_id, f"cfg/{name}-obgp-rp-pn.cfg")
-    assert 'PerNeighbor=TRUE Pruning="refresh"' in cfg and cfg.endswith(f"\\* network: {name}\n")
+    assert 'PerNeighbor=TRUE Pruning="refresh"' in cfg and cfg.endswith(f"\\* network: {name}\n\\* mode: obgp-rp-pn\n")
     assert tla.file_text(check_id, "OBGP.tla").startswith("---- MODULE OBGP")
     assert json.loads(tla.file_text(check_id, f"networks/{name}.json"))["names"] == ["1", "2", "3", "4"]
     page = client.get(f"/simulation/{search_id}/{case_id}").text
     assert "In the model" in page and "Open the model check" in page and f"config?name=cfg/{name}-obgp-rp.cfg" in page
     assert f"/simulation/{search_id}/{case_id}" in client.get(f"/model-checks/{check_id}").text
     assert client.post(f"/simulation/{search_id}/{case_id}/model-check", follow_redirects=False).headers["location"] == f"/model-checks/{check_id}"
+
+
+TRACE = """Error: Invariant ReachAtRest is violated.
+Error: The behavior up to this point is:
+State 1: <Initial predicate>
+/\\ inbox = << <<<<>>, <<>>, <<>>>>,
+   <<<<[p |-> <<1>>, t |-> "ann"]>>, <<>>, <<>>>>,
+   <<<<>>, <<>>, <<>>>> >>
+
+State 2: <Deliver line 1, col 1 to line 2, col 2 of module OBGP>
+/\\ inbox = << <<<<>>, <<>>, <<>>>>,
+   <<<<>>, <<>>, <<>>>>,
+   <<<<>>, <<[p |-> <<2, 1>>, t |-> "ann"]>>, <<>>>> >>
+
+State 3: <Deliver line 1, col 1 to line 2, col 2 of module OBGP>
+/\\ inbox = << <<<<>>, <<>>, <<>>>>,
+   <<<<>>, <<>>, <<>>>>,
+   <<<<>>, <<>>, <<>>>> >>
+"""
+
+
+def test_a_counterexample_becomes_an_order_for_the_simulator_and_is_compared_message_by_message():
+    assert tla.value('(2 :> {[adm |-> TRUE, path |-> <<1>>]}) ') == {2: [{"adm": True, "path": [1]}]}
+    steps, model = tla.order(TRACE, "inbox", ["1", "2", "3"])
+    assert steps == [{"kind": "deliver", "from": 0, "to": 1}, {"kind": "deliver", "from": 1, "to": 2}]
+    assert [m["path"] for m in model] == [[0], [1, 0]]
+    alike = {"steps": [{"kind": "update", "path": [65001]}, {"kind": "update", "path": [65002, 65001]}], "result": {}}
+    assert tla.compare(model, alike) == {"agree": 2, "step": None, "steps": 2}
+    other = {"steps": [{"kind": "update", "path": [65001]}, {"kind": "withdraw"}], "result": {}}
+    c = tla.compare(model, other)
+    assert c["agree"] == 1 and c["step"] == 1
+    assert tla.verdict(c)["why"] == "After 1 alike, the model delivers an update via r1→r0 from r1 to r2, while the code delivers a withdrawal."
+    short = {"steps": [{"kind": "update", "path": [65001]}], "result": {"diverged": {"step": 1, "reason": "nothing to deliver from 1 to 2"}}}
+    assert tla.verdict(tla.compare(model, short))["why"].endswith("while the code has nothing to deliver from r1 to r2.")
+
+
+def test_a_counterexample_plays_on_the_simulators_map(client, lab_files, monkeypatch):
+    from lab import simulate
+    cfg = "cfg/line.cfg"
+    check_id = tla.start({"MC.tla": "---- MODULE MC ----\n====\n", "networks/line.json": json.dumps({"routers": 3, "origin": 0, "links": [[0, 1], [1, 2]], "names": ["1", "2", "3"]}),
+                          cfg: "SPECIFICATION Spec\n\\* network: line\n\\* mode: obgp-rp\n\\* deliveries: inbox\n"})
+    assert "Play in the simulator" not in client.get(f"/model-checks/{check_id}/config?name={cfg}").text  # no counterexample yet
+    tla._update(check_id, results={cfg: {"verdict": "failed", "states": 3, "depth": 3, "seconds": 1, "error": "Error: Invariant ReachAtRest is violated."}})
+    tla.out_path(check_id, cfg).parent.mkdir(parents=True, exist_ok=True)
+    tla.out_path(check_id, cfg).write_text(TRACE)
+    assert "Play in the simulator" in client.get(f"/model-checks/{check_id}/config?name={cfg}").text
+    got = {}
+    monkeypatch.setattr(simulate, "trace", lambda inst, mode: got.update(inst=inst, mode=mode) or
+                        {"steps": [{"kind": "update", "path": [65001]}, {"kind": "update", "path": [65002, 65001]}], "result": {"best": [[], [65001], [65002, 65001]]}})
+    played = client.get(f"/model-checks/{check_id}/play/trace?name={cfg}").json()
+    assert got["mode"] == "obgp-rp" and got["inst"]["order"][1] == {"kind": "deliver", "from": 1, "to": 2} and "names" not in got["inst"]
+    assert played["verdict"]["agree"] and played["verdict"]["label"] == "Model and code agree"
+    assert "data-trace=" in client.get(f"/model-checks/{check_id}/play?name={cfg}").text

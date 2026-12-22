@@ -40,6 +40,8 @@ never comes to rest.
   and a second passed, has an order without end: repeating it never rests. A run stops at 20,000
   messages otherwise and is undecided.
 
+An instance with `order` plays that order instead of one the seed draws: each step delivers the next message on one session or lets the next event come. The run ends after the last step, or at the first it cannot take, which `diverged` names. The lab plays a model checker's counterexample this way.
+
 What it found: [DESIGN.md](../DESIGN.md#what-the-router-supports). Its limits: no timers, one prefix,
 small networks, see [Threats to validity](evaluation.md#threats-to-validity).
 

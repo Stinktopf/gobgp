@@ -1,6 +1,7 @@
 """Simulation: searches of the simulator, their findings, and each finding
 replayed step by step, every mode at hand."""
 
+import json
 import re
 
 from fastapi import APIRouter, Form, HTTPException, Request
@@ -205,7 +206,37 @@ def model_check_config(request: Request, check_id: str, name: str):
     return render(request, "model-check-config.html", nav="model-checks", check=entry, config=name, expect=expect, outcome=outcome, live=live,
                   verdict=verdict, result={"states": None, "depth": None, "seconds": None, "error": None, **result},
                   label=name.removeprefix("cfg/").removesuffix(".cfg"), log=(log := tla.log(check_id, name, 4000)), trace=tla.trace(log),
-                  cfg=tla.readable(tla.file_text(check_id, name)) if name in tla.files(check_id) else "", network=tla.network(check_id, name))
+                  cfg=tla.readable(tla.file_text(check_id, name)) if name in tla.files(check_id) else "", network=tla.network(check_id, name),
+                  playable=tla.playable(check_id, name) is None)
+
+
+@router.get("/model-checks/{check_id}/play", response_class=HTMLResponse)
+def model_play(request: Request, check_id: str, name: str = ""):
+    """A configuration's counterexample on the simulator's map, played with GoBGP's decision code."""
+    try:
+        entry = tla.check(check_id)
+    except LookupError as e:
+        raise HTTPException(404, str(e)) from None
+    if name not in entry["configs"]:
+        raise HTTPException(404, f"Model check {check_id} has no configuration {name}.")
+    if why := tla.playable(check_id, name):
+        return RedirectResponse(with_error(f"/model-checks/{check_id}/config?name={name}", why), status_code=303)
+    text = tla.file_text(check_id, name)
+    net = json.loads(tla.file_text(check_id, f"networks/{tla.NETWORK.search(text)[1]}.json"))
+    inst = {k: v for k, v in net.items() if k != "names"}
+    return render(request, "model-play.html", nav="model-checks", check=entry, config=name, mode=tla.MODE.search(text)[1],
+                  label=name.removeprefix("cfg/").removesuffix(".cfg"), names=net.get("names") or [],
+                  example={"instance": inst, "finding": {"kind": "model", "mode": tla.MODE.search(text)[1], "detail": ""}})
+
+
+@router.get("/model-checks/{check_id}/play/trace")
+async def model_play_trace(check_id: str, name: str = ""):
+    try:
+        return JSONResponse(await run_in_threadpool(tla.play, check_id, name))
+    except LookupError as e:
+        raise HTTPException(404, str(e)) from None
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from None
 
 
 @router.get("/model-checks/{check_id}/log", response_class=Response)

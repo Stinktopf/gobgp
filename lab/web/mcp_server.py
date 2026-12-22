@@ -32,7 +32,8 @@ the lab, start_simulation starts a search,
 stop_simulation stops it, simulation_to_lab makes a finding an experiment to start and
 simulation_to_model a model check of its network in every order.
 start_model_check checks a TLA+ specification with TLC in the queue, model_checks and model_check
-tell the verdicts, model_check_log the end of TLC's output.
+tell the verdicts, model_check_log the end of TLC's output, model_check_play plays a counterexample
+with GoBGP's code and tells where model and code part.
 marks reads the stars and notes people and agents left on results, searches and cases, star and add_note set them.
 predict_again judges a result that does not run against a new answer of the simulator,
 agreement sets simulator and lab side by side per cell, on rest and on deviations at rest: only never, sometimes and always compare.
@@ -63,7 +64,7 @@ def server(control: bool) -> MCPServer:
                agent.runs, agent.profile, agent.speed, agent.run_events, agent.run_samples, agent.run_forwarding, agent.paired, agent.primary, agent.agreement, agent.problems,
                agent.log, agent.topologies, agent.scenarios, agent.vocabulary,
                agent.simulation_searches, agent.simulation_search, agent.simulation_case, agent.download,
-               agent.model_checks, agent.model_check, agent.model_check_log, agent.model_check_file):
+               agent.model_checks, agent.model_check, agent.model_check_log, agent.model_check_file, agent.model_check_play):
         s.tool(annotations=READ)(with_reasons(fn))
     s.tool(name="marks", annotations=READ)(with_reasons(agent.marks_of))
     s.tool(name="host", annotations=READ)(with_reasons(agent.host_load))

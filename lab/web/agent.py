@@ -833,6 +833,16 @@ def model_check_file(check_id: str, name: str) -> dict:
     return {"check": check_id, "name": name, "text": tla.file_text(check_id, name)}
 
 
+def model_check_play(check_id: str, config: str) -> dict:
+    """A configuration's counterexample played by the simulator with GoBGP's decision code in TLC's order of messages,
+    as Play in the simulator shows it: whether model and code agree, else the first step where they part, with what
+    each delivered there. Needs \\* network:, \\* mode: and \\* deliveries: in the configuration. Routers as the
+    simulator names them, r0 for the network's first."""
+    played = tla.play(check_id, config)
+    return {"check": check_id, "config": config, "verdict": played["verdict"], "compare": played["compare"],
+            "model": played["model"]}
+
+
 def model_check_log(check_id: str, config: str = "", lines: int = 80) -> dict:
     """The last lines of TLC's output for one configuration of a model check, e.g. a counterexample. Without a
     configuration, what the worker that runs the check wrote, e.g. why the check failed."""

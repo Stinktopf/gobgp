@@ -1147,3 +1147,31 @@ func TestCompareSortsRoutersByLengthAndRelation(t *testing.T) {
 	assert.Equal(t, Quality{LessPreferred: []int{1}, Longer: []int{1}, Sum: 3, SumBGP: 2, Routes: 2}, q)
 	assert.Equal(t, Quality{MorePreferred: []int{1}, Shorter: []int{1}, Sum: 2, SumBGP: 3, Routes: 2}, Compare(&inst, r, ref))
 }
+
+func TestAGivenOrderPlaysAsTheSeedsOwnAndStopsWhereItCannotGoOn(t *testing.T) {
+	inst := Instance{Routers: 4, Links: [][2]int{{0, 1}, {0, 2}, {1, 3}, {2, 3}}, Seed: 7,
+		Events: []Event{{Kind: "withdraw", After: 1 << 30}, {Kind: "announce", After: 1 << 30}}}
+	for _, m := range []Mode{BGP, OBGP} {
+		want, steps := Record(&inst, m)
+		given := inst
+		for _, st := range steps {
+			if st.Kind == "event" {
+				given.Order = append(given.Order, OrderStep{Kind: "event"})
+			} else {
+				given.Order = append(given.Order, OrderStep{Kind: "deliver", From: st.From, To: st.To})
+			}
+		}
+		got, again := Record(&given, m)
+		assert.Nil(t, got.Diverged, m)
+		assert.Equal(t, want.Best, got.Best, m)
+		assert.Equal(t, len(steps), len(again), m)
+		for i := range steps {
+			assert.Equal(t, [3]any{steps[i].From, steps[i].To, steps[i].Kind}, [3]any{again[i].From, again[i].To, again[i].Kind}, m)
+		}
+	}
+	cut := inst
+	cut.Order = []OrderStep{{Kind: "deliver", From: 0, To: 1}, {Kind: "deliver", From: 3, To: 2}}
+	r, _ := Record(&cut, BGP)
+	assert.Equal(t, &Divergence{Step: 1, Reason: "nothing to deliver from 3 to 2"}, r.Diverged)
+	assert.False(t, r.Converged)
+}

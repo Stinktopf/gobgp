@@ -8,7 +8,8 @@
 {% endif %}{% endblock %}
 {% block content %}
 <p class="mb-2 text-sm"><a href="/model-checks/{{ check.id }}" class="muted hover:underline">← {{ check.spec }}.tla</a></p>
-<h1 class="mb-2 font-mono text-xl font-semibold break-all">{{ label }}</h1>
+<div class="mb-2 flex flex-wrap items-center gap-3"><h1 class="mr-auto font-mono text-xl font-semibold break-all">{{ label }}</h1>
+{% if playable %}<a href="/model-checks/{{ check.id }}/play?name={{ config | urlencode }}" class="btn" data-tip="TLC's order of messages, played with GoBGP's decision code on the simulator's map">Play in the simulator</a>{% endif %}</div>
 <p class="muted mb-4 text-sm" id="config-verdict"{% if live %} hx-get="/model-checks/{{ check.id }}/config?name={{ config | urlencode }}" hx-trigger="every 10s" hx-select="#config-verdict" hx-swap="outerHTML"{% endif %}>{{ verdict }}{% if result.states is not none %}, {{ "{:,}".format(result.states) }} states{% endif %}{% if result.depth is not none %}, depth {{ result.depth }}{% endif %}{% if result.seconds is not none %}, {{ result.seconds | duration }}{% endif %}.{% if expect %} Expects {{ expect }} violated.{% endif %}</p>
 {{ problem(result.error if outcome == "unexpected" else "") }}
 {% if network %}<div class="card mb-6 p-4">

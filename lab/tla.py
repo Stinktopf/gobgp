@@ -325,7 +325,7 @@ def from_case(search_id: str, case_id: int, hours: float = HOURS, by: str | None
         for m in modes:
             got[f"cfg/{name}-{m}.cfg"] = (cfg_in.substitute(values, name=name, per_neighbor="TRUE" if m.endswith("-pn") else "FALSE",
                                                             pruning=MODEL_PRUNING[m.removesuffix("-pn")]).rstrip("\n")
-                                          + f"\n\\* network: {name}\n")
+                                          + f"\n\\* network: {name}\n\\* mode: {m}\n")
     except (KeyError, ValueError) as e:
         raise ValueError(f"The templates of check {src} name what a network does not give: {e}.") from None
     net = {k: v for k, v in inst.items() if k in MODEL_KEYS - {"family", "seed", "asns", "router_ids"}}
@@ -742,6 +742,11 @@ def execute(check_id: str) -> dict:
 
 def trace(text: str) -> list[dict]:
     """TLC's counterexample, state by state: its title (number and action) and each variable with its value."""
+    return _after_states(_states(text))
+
+
+def _states(text: str) -> list[dict]:
+    """TLC's counterexample as it printed it: per state its title and every variable as text, a loop back as back."""
     states, current, var = [], None, None
     for line in text.splitlines():
         if m := re.match(r"^(\d+): Back to state (\d+)", line):  # the behavior loops: a lasso
@@ -760,6 +765,10 @@ def trace(text: str) -> list[dict]:
             var = None
         elif current is not None and line and not line.startswith(("/\\", " ")):
             current, var = None, None
+    return states
+
+
+def _after_states(states: list[dict]) -> list[dict]:
     out, before = [], {}
     for s in states:  # after the first state only what changed, as a reader follows a behavior
         if s.get("back"):
@@ -770,6 +779,191 @@ def trace(text: str) -> list[dict]:
         out.append({"title": s["title"], "vars": changed if before else list(now.items()), "same": len(now) - len(changed) if before else 0})
         before = now
     return out
+
+
+# A counterexample played in the simulator, with GoBGP's decision code. A configuration says which mode of the lab it
+# is with \* mode: obgp-rp-pn and which variable holds the messages with \* deliveries: inbox, a function from receiver
+# to sender to the sequence of messages, each a record with t ("ann", "wd" or "rr") and p, the path.
+MODE = re.compile(r"^\\\*\s*mode:\s*([a-z0-9-]+)\s*$", re.M)
+DELIVERIES = re.compile(r"^\\\*\s*deliveries:\s*(\w+)\s*$", re.M)
+KINDS = {"ann": "update", "wd": "withdraw", "rr": "refresh"}
+
+
+def value(text: str):
+    """A value as TLC prints it: numbers, strings, booleans, <<sequences>> as lists, {sets} as lists, [records] and
+    (k :> v @@ ...) functions as dicts."""
+    tokens = re.findall(r'"(?:[^"\\]|\\.)*"|<<|>>|\|->|:>|@@|-?\d+|TRUE|FALSE|[A-Za-z_]\w*|[\[\](){},]', text)
+    pos = 0
+
+    def take():
+        nonlocal pos
+        pos += 1
+        return tokens[pos - 1]
+
+    def items(end):
+        out = []
+        while tokens[pos] != end:
+            out.append(one())
+            if tokens[pos] == ",":
+                take()
+        take()
+        return out
+
+    def one():
+        t = take()
+        if t == "<<":
+            return items(">>")
+        if t == "{":
+            return items("}")
+        if t == "[":
+            rec = {}
+            while tokens[pos] != "]":
+                k = take()
+                take()  # |->
+                rec[k] = one()
+                if tokens[pos] == ",":
+                    take()
+            take()
+            return rec
+        if t == "(":
+            fn = {}
+            while tokens[pos] != ")":
+                k = one()
+                take()  # :>
+                fn[k if not isinstance(k, list) else tuple(k)] = one()
+                if tokens[pos] == "@@":
+                    take()
+            take()
+            return fn
+        if t.startswith('"'):
+            return t[1:-1]
+        if t in ("TRUE", "FALSE"):
+            return t == "TRUE"
+        if re.fullmatch(r"-?\d+", t):
+            return int(t)
+        return t
+
+    return one()
+
+
+def _at(f, k):
+    """f[k] of a TLA+ function, printed as a sequence where its domain is 1..n."""
+    return f[k - 1] if isinstance(f, list) else f[k]
+
+
+def _queues(inbox) -> dict[tuple[int, int], list]:
+    keys = range(1, len(inbox) + 1) if isinstance(inbox, list) else inbox.keys()
+    return {(u, x): _at(_at(inbox, u), x) for u in keys for x in (range(1, len(_at(inbox, u)) + 1) if isinstance(_at(inbox, u), list) else _at(inbox, u).keys())}
+
+
+def order(text: str, var: str, names: list[str]) -> tuple[list[dict], list[dict]]:
+    """The order of a counterexample for the simulator, routers as the network names them, and per step what the
+    model did: kind (deliver, event or refresh), from, to and the message as the simulator records one."""
+    at = {name: i for i, name in enumerate(names)}
+    steps, model, before = [], [], None
+    for st in _states(text):
+        if st.get("back"):
+            model.append({"kind": "back", "title": st["title"]})
+            break
+        got = dict(st["vars"])
+        if var not in got:
+            raise ValueError(f"The counterexample has no variable {var}.")
+        now = _queues(value(got[var]))
+        action = st["title"].split(": ", 1)[1].split("(")[0].strip() if ": " in st["title"] else ""
+        if before is not None:
+            taken = [(u, x) for (u, x), q in before.items() if q and now.get((u, x)) == q[1:]]
+            if taken:
+                u, x = taken[0]
+                m = before[(u, x)][0]
+                path = [at[str(r)] for r in m.get("p", [])]
+                steps.append({"kind": "deliver", "from": at[str(x)], "to": at[str(u)]})
+                model.append({"kind": "deliver", "from": at[str(x)], "to": at[str(u)], "message": KINDS.get(m.get("t"), m.get("t")), "path": path})
+            elif any(len(now[k]) > len(before[k]) and now[k][-1].get("t") == "rr" for k in now if k in before):
+                model.append({"kind": "refresh", "action": action})  # the simulator asks at once: no step of its own
+            else:
+                steps.append({"kind": "event"})
+                model.append({"kind": "event", "action": action})
+        before = now
+    return steps, model
+
+
+def compare(model: list[dict], played: dict, asns: list[int] | None = None) -> dict:
+    """Where code and model part: the first step whose message differs, or where the simulator had nothing."""
+    asn = lambda i: (asns[i] if asns and i < len(asns) else 65001 + i)
+    code = [st for st in played.get("steps") or []]
+    k, agree = 0, 0
+    for i, m in enumerate(model):
+        if m["kind"] in ("refresh", "back"):
+            continue
+        if k >= len(code):
+            diverged = (played.get("result") or {}).get("diverged") or {}
+            return {"agree": agree, "step": i, "model": m, "code": None, "reason": diverged.get("reason", "the simulator ended")}
+        c = code[k]
+        k += 1
+        if m["kind"] == "event":
+            agree += 1
+            continue
+        want = [asn(r) for r in m["path"]]
+        if c.get("kind") != m["message"] or (m["message"] == "update" and (c.get("path") or []) != want):
+            return {"agree": agree, "step": i, "model": m, "code": {"kind": c.get("kind"), "path": c.get("path") or []}}
+        agree += 1
+    return {"agree": agree, "step": None, "steps": sum(m["kind"] in ("deliver", "event") for m in model)}
+
+
+def playable(check_id: str, cfg: str) -> str | None:
+    """Why a configuration's counterexample cannot be played in the simulator, None if it can."""
+    text = file_text(check_id, cfg)
+    if not (MODE.search(text) and DELIVERIES.search(text)):
+        return "Its configuration names no mode (\\* mode:) or no variable of messages (\\* deliveries:)."
+    if network(check_id, cfg) is None:
+        return "Its configuration names no network (\\* network:)."
+    if (check(check_id).get("results") or {}).get(cfg, {}).get("verdict") != "failed":
+        return "It has no counterexample."
+    return None
+
+
+def play(check_id: str, cfg: str) -> dict:
+    """A configuration's counterexample played in the simulator in its order, compared step by step."""
+    if why := playable(check_id, cfg):
+        raise ValueError(why)
+    text = file_text(check_id, cfg)
+    mode, var = MODE.search(text)[1], DELIVERIES.search(text)[1]
+    inst = json.loads(file_text(check_id, f"networks/{NETWORK.search(text)[1]}.json"))
+    steps, model = order(log(check_id, cfg, lines=100000), var, inst.get("names") or [str(i) for i in range(inst["routers"])])
+    run = {k: v for k, v in inst.items() if k != "names"}
+    with simulation._REPLAY:
+        played = simulate.trace({**run, "seed": 1, "order": steps}, mode)
+    played["compare"] = compare(model, played, inst.get("asns"))
+    played["model"], played["names"] = model, inst.get("names")
+    played["verdict"] = verdict(played["compare"], inst.get("asns"))
+    if played["verdict"]["agree"]:
+        best = (played.get("result") or {}).get("best") or []
+        without = [f"r{i}" for i, b in enumerate(best) if b is None and i != inst.get("origin", 0)]
+        if without:
+            names = without[0] if len(without) == 1 else ", ".join(without[:-1]) + " and " + without[-1]
+            played["verdict"]["why"] += f" At its end {names} {'has' if len(without) == 1 else 'have'} no route."
+    return played
+
+
+def verdict(c: dict, asns: list[int] | None = None) -> dict:
+    """What the page says of a comparison, routers as the simulator's map names them."""
+    hop = lambda a: f"r{asns.index(a) if asns and a in asns else a - 65001}"
+    def said(kind, path):
+        if kind == "update":
+            return f"an update via {'→'.join(hop(a) for a in path)}" if path else "an update"
+        return {"withdraw": "a withdrawal", "refresh": "a route refresh request"}.get(kind, kind)
+    n = c["agree"]
+    if c["step"] is None:
+        return {"agree": True, "label": "Model and code agree", "steps": f"{c['steps']} steps of the counterexample",
+                "why": f"GoBGP's decision code takes every one of the {c['steps']} steps of the counterexample as the model does."}
+    m, code = c["model"], c["code"]
+    want = said(m["message"], [65001 + r if not asns else asns[r] for r in m["path"]]) if m["kind"] == "deliver" else "an event"
+    where = f"from r{m['from']} to r{m['to']}" if m["kind"] == "deliver" else ""
+    got = said(code["kind"], code["path"]) if code else (c.get("reason") or "nothing").replace("nothing to deliver", "has nothing to deliver")
+    got = got if code is None else f"delivers {got}"
+    got = re.sub(r"from (\d+) to (\d+)", lambda x: f"from r{x[1]} to r{x[2]}", got)
+    return {"agree": False, "label": "Model and code differ", "steps": f"{n} of the counterexample's steps alike",
+            "why": f"After {n} alike, the model delivers {want} {where}, while the code {got}.".replace("  ", " ")}
 
 
 def readable(cfg: str) -> str:

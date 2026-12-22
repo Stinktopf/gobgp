@@ -1,0 +1,49 @@
+{% extends "base.html" %}
+{% from "macros.html" import icon %}
+{% block title %}{{ label }} in the simulator – OBGP Lab{% endblock %}
+{% block head %}<script src="{{ static('sim-map.js') }}" defer></script><script src="{{ static('simulation.js') }}" defer></script>{% endblock %}
+{% block content %}
+<p class="mb-2 text-sm"><a href="/model-checks/{{ check.id }}/config?name={{ config | urlencode }}" class="muted hover:underline">← {{ label }}</a></p>
+<h1 class="mb-2 text-2xl font-semibold tracking-tight">The counterexample in GoBGP's code</h1>
+<p data-why class="mb-6 max-w-3xl text-lg text-balance text-slate-600 dark:text-slate-400">&nbsp;</p>
+<div id="sim" data-trace="/model-checks/{{ check.id }}/play/trace?name={{ config | urlencode }}" data-modes="{}" data-proof="">
+  {# The map and its controls. #}
+  <div class="card overflow-hidden" data-run>
+    <div class="flex flex-wrap items-center gap-x-2 gap-y-1 px-4 pt-3 text-sm">
+      <select data-mode aria-label="Mode" class="input w-auto py-0.5 font-mono text-sm font-medium"><option value="{{ mode }}" selected>{{ mode }}</option></select>
+      <span data-state class="muted text-xs"></span>
+    </div>
+    {# On a phone the map keeps a width to read it by and scrolls sideways. #}
+    <div class="relative overflow-x-auto">
+      {# The map: routers as cards, each link two belts, routes as parcels, what a router does as a bubble beside it. #}
+      <svg data-map class="block h-[clamp(24rem,72vh,48rem)] w-full min-w-[60rem] md:min-w-0" role="img" aria-label="Routers and the routes travelling between them"></svg>
+      <p data-wait class="muted absolute inset-0 flex flex-col items-center justify-center gap-3 text-sm"><span class="spinner"></span><span>Playing the run…</span></p>
+    </div>
+    {# Under the map only the controls: the timeline, every phase a part of it, the problem in rose. #}
+    <div class="flex flex-wrap items-center gap-3 border-t border-slate-900/5 px-4 py-3 dark:border-white/5">
+      <div data-timeline tabindex="0" role="slider" aria-label="Every step, the problem in rose" aria-valuemin="0" class="basis-full"></div>
+      <div class="flex gap-1">
+        <button type="button" data-act="prev" class="btn btn-icon" aria-label="One step back" data-tip="One step back"><span class="rotate-90">{{ icon("chevron-down") }}</span></button>
+        <button type="button" data-act="play" class="btn btn-primary w-24" data-tip="Play step by step">{{ icon("play") }}<span>Play</span></button>
+        <button type="button" data-act="next" class="btn btn-icon" aria-label="One step on" data-tip="One step on"><span class="-rotate-90">{{ icon("chevron-down") }}</span></button>
+        <button type="button" data-act="loop" class="btn btn-icon" aria-pressed="false" data-tip="Play in a loop" aria-label="Play in a loop">{{ icon("repeat") }}</button>
+      </div>
+      {# Speed as a slider that snaps to ½× to 16×, at 1× a step every 1.4 seconds. #}
+      <label class="flex items-center gap-2 text-xs">
+        <input type="range" min="0" max="5" step="1" value="1" data-speed aria-label="Speed" class="w-28 accent-uoft-700 dark:accent-uoft-300">
+        <span data-speed-label class="w-8 font-mono tabular-nums">1×</span>
+      </label>
+      {# What kind of step this is beside its number: on a phone the words wrap above it. #}
+      <span class="ml-auto flex flex-wrap items-baseline justify-end gap-x-3 gap-y-1 text-right text-xs">
+        <span data-phase></span>
+        <span data-counter class="muted font-mono whitespace-nowrap tabular-nums" data-tip="Steps: a message arrives, then what it makes leaves. Arrow keys step."></span>
+      </span>
+    </div>
+  </div>
+
+  {# Below: the network and its policies. #}
+</div>
+<p class="muted mt-3 text-xs">TLC's order of messages, played by the simulator with GoBGP's decision code.{% if names %} The model's router {{ names[0] }} is r0 here, {{ names[1] }} is r1{% if names | length > 2 %}, and so on{% endif %}.{% endif %}</p>
+<script type="application/json" id="pure-modes">{{ pure_modes | tojson }}</script>
+<script type="application/json" id="sim-example">{{ example | tojson }}</script>
+{% endblock %}

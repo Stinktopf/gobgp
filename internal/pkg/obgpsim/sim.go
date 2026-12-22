@@ -358,6 +358,11 @@ type Instance struct {
 	GracefulRestart bool    `json:"graceful_restart,omitempty"`
 	Events          []Event `json:"events,omitempty"`
 	Seed            int64   `json:"seed"`
+	// Order: the order of messages and events to play instead of one the
+	// seed draws, as a model checker's counterexample gives it. Events before
+	// the start still come first. The run ends after the last step, or at the
+	// first step it cannot take, see Result.Diverged.
+	Order []OrderStep `json:"order,omitempty"`
 }
 
 // Validate tells what of the instance the simulator cannot play: a mixed
@@ -455,6 +460,22 @@ type Result struct {
 	// Cycle: the run did not rest and returned to an earlier state, an order
 	// of messages without end. Nil where it only stopped at the bound.
 	Cycle *Cycle `json:"cycle,omitempty"`
+	// Diverged: the step of Order the run could not take, and why.
+	Diverged *Divergence `json:"diverged,omitempty"`
+}
+
+// OrderStep is one step of a given order: deliver the next message on the
+// session From to To, or let the next event come.
+type OrderStep struct {
+	Kind string `json:"kind"` // deliver or event
+	From int    `json:"from,omitempty"`
+	To   int    `json:"to,omitempty"`
+}
+
+// Divergence is the first step of a given order a run could not take.
+type Divergence struct {
+	Step   int    `json:"step"` // its index in Order, from 0
+	Reason string `json:"reason"`
 }
 
 // Hop is a route a router forwards on: its AS path and its BGP next hop.
@@ -991,10 +1012,42 @@ func play(inst *Instance, mode Mode, maxSteps int, trace io.Writer, record *[]St
 	}
 	share, since, restless := maxSteps/(bounded+1), steps, 0
 	var seen *cycles
-	gaveUp := false
+	gaveUp := len(inst.Order) > 0 // a given order is played as it is, never searched for a cycle
+	next, diverged := 0, (*Divergence)(nil)
 	for {
 		pending := n.pending()
-		for len(events) > 0 && (len(pending) == 0 || !events[0].Any && events[0].After <= steps ||
+		var s session
+		if len(inst.Order) > 0 {
+			if next == len(inst.Order) {
+				break
+			}
+			o := inst.Order[next]
+			next++
+			if o.Kind == "event" {
+				for len(events) > 0 && events[0].Kind == "expect" {
+					events = events[1:]
+				}
+				if len(events) == 0 {
+					diverged = &Divergence{Step: next - 1, Reason: "no event left"}
+					break
+				}
+				n.cur = n.step + 1
+				n.apply(events[0])
+				if record != nil {
+					e := events[0]
+					n.record(record, Step{From: -1, To: -1, Kind: "event", Event: &e})
+					n.step = len(*record)
+				}
+				events = events[1:]
+				continue
+			}
+			s = session{o.From, o.To}
+			if o.Kind != "deliver" || len(n.queues[s]) == 0 {
+				diverged = &Divergence{Step: next - 1, Reason: fmt.Sprintf("nothing to deliver from %d to %d", o.From, o.To)}
+				break
+			}
+		}
+		for len(inst.Order) == 0 && len(events) > 0 && (len(pending) == 0 || !events[0].Any && events[0].After <= steps ||
 			events[0].Bounded && steps-since >= share ||
 			events[0].Any && n.rng.Intn(len(pending)+1) == len(pending)) {
 			if events[0].Bounded && len(pending) > 0 {
@@ -1012,15 +1065,17 @@ func play(inst *Instance, mode Mode, maxSteps int, trace io.Writer, record *[]St
 			events = events[1:]
 			pending = n.pending()
 		}
-		if len(pending) == 0 {
-			break
+		if len(inst.Order) == 0 {
+			if len(pending) == 0 {
+				break
+			}
+			if steps >= maxSteps {
+				r := n.result(false, steps)
+				r.Restless = restless
+				return r, nil
+			}
+			s = pending[n.rng.Intn(len(pending))]
 		}
-		if steps >= maxSteps {
-			r := n.result(false, steps)
-			r.Restless = restless
-			return r, nil
-		}
-		s := pending[n.rng.Intn(len(pending))]
 		m := n.queues[s][0]
 		n.queues[s] = n.queues[s][1:]
 		ticked := n.tick()
@@ -1069,8 +1124,8 @@ func play(inst *Instance, mode Mode, maxSteps int, trace io.Writer, record *[]St
 			}
 		}
 	}
-	r := n.result(true, steps)
-	r.Restless = restless
+	r := n.result(len(n.pending()) == 0, steps)
+	r.Restless, r.Diverged = restless, diverged
 	return r, nil
 }
 

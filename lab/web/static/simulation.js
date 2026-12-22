@@ -450,11 +450,23 @@
     const mode = select.value;
     sec.querySelector("[data-state]").textContent = "";
     sec.querySelector("[data-wait]").hidden = false;
-    const res = await fetch(`/simulation/${root.dataset.search}/${root.dataset.finding}/trace?mode=${encodeURIComponent(mode)}`);
+    // A model check's counterexample brings its own trace and verdict: model and code agree or part.
+    const res = await fetch(root.dataset.trace || `/simulation/${root.dataset.search}/${root.dataset.finding}/trace?mode=${encodeURIComponent(mode)}`);
     if (select.value !== mode) return;  // another mode was chosen meanwhile
     sec.querySelector("[data-wait]").hidden = true;
     if (!res.ok) { sec.querySelector("[data-state]").textContent = (await res.json().catch(() => ({}))).detail || "The simulator failed."; return; }
     const t = await res.json();
+    if (t.verdict) {
+      const ok = t.verdict.agree;
+      sec.querySelector("[data-state]").innerHTML = `<span class="mr-1.5 rounded px-1.5 py-0.5 font-medium ${ok
+        ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300" : "bg-rose-100 text-rose-800 dark:bg-rose-950 dark:text-rose-300"}">${esc(t.verdict.label)}</span>${esc(t.verdict.steps)}`;
+      t.marks = {};
+      window.SimMap.mount(parts, inst, t);
+      const box = parts.svg?.closest(".overflow-x-auto");
+      if (box && box.scrollWidth > box.clientWidth) box.scrollLeft = (box.scrollWidth - box.clientWidth) / 2;
+      document.querySelector("[data-why]").textContent = t.verdict.why;
+      return;
+    }
     if (affected.has(t.mode)) t.problem = analyse(t);
     const messages = t.steps.filter((x) => x.kind !== "event").length;
     // At rest, an order without end the simulator showed by a recurring state, or only no rest within the bound.

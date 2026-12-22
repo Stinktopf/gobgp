@@ -298,10 +298,10 @@ def test_a_model_check_calls_everyone_only_for_a_failure_or_a_missed_expectation
     monkeypatch.setattr(notify, "send", lambda embed, mention=False, **kw: sent.append((embed["description"], mention)))
     files = {"MC.tla": "---- MODULE MC ----\n====\n", "cfg/a.cfg": "SPECIFICATION Spec\n"}
     violated = {"cfg/a.cfg": {"verdict": "failed", "error": "Error: Temporal properties were violated."}}
-    plain = tla.start(files, title="BGP on a classic")
+    plain = tla.start(files)
     tla._update(plain, state="done", results=violated)
     notify.check_ended(tla.check(plain))
     expects = tla.start({**files, "cfg/a.cfg": "SPECIFICATION Spec\n\\* expect: Inv violated\n"})
     tla._update(expects, state="done", results={"cfg/a.cfg": {"verdict": "ok"}})
     notify.check_ended(tla.check(expects))
-    assert sent[0] == ("BGP on a classic: 1 violated", False) and sent[1][1] is True and "1 unexpected" in sent[1][0]
+    assert sent[0] == ("1 configuration: 1 violated", False) and sent[1][1] is True and "1 unexpected" in sent[1][0]

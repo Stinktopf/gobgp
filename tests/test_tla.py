@@ -151,27 +151,27 @@ def test_a_check_page_shows_verdicts_output_and_files(client, lab_files):
     assert tla.check(check_id)["state"] == "queued"
 
 
-def test_a_check_is_named_by_its_title_else_by_its_networks_and_modes(client, lab_files):
+def test_every_check_is_named_by_its_networks_and_modes(client, lab_files):
     net = json.dumps({"routers": 2, "origin": 0, "links": [[0, 1]]})
     files = {"MC.tla": "---- MODULE MC ----\n====\n", "networks/gr5.json": net, "networks/line.json": net,
              "cfg/gr5-refresh-one-reach.cfg": "SPECIFICATION Spec\n\\* network: gr5\n", "cfg/gr5-hard-pn.cfg": "SPECIFICATION Spec\n\\* network: gr5\n",
              "cfg/case.cfg": "SPECIFICATION Spec\n\\* network: line\n\\* mode: obgp-sp\n"}
-    named = tla.start(files, title="  Route refresh   on gr5 ")
-    assert tla.check(named)["heading"] == "Route refresh on gr5"
     plain = tla.start(files)
-    assert tla.check(plain)["heading"] == "2 networks in 3 modes"
-    assert tla.start({k: v for k, v in files.items() if not k.startswith("cfg/") or "gr5" in k}, configs=["cfg/gr5-hard-pn.cfg"]) and \
-        tla.check(tla.checks()[0]["id"])["heading"] == "gr5 in 1 mode"
-    assert tla.check(tla.start(SPEC))["heading"] == "MC.tla"
+    assert tla.check(plain)["heading"] == "gr5 and line in 3 modes"
+    one = tla.start(files, configs=["cfg/gr5-hard-pn.cfg", "cfg/gr5-refresh-one-reach.cfg"])
+    assert tla.check(one)["heading"] == "gr5 in obgp-rp and obgp-hp-pn"
+    # Names as gen.sh gives them without a line \\* network:, and configurations counted without either.
+    named = tla.start({"MC.tla": files["MC.tla"], **{f"cfg/{t}-soft-one.cfg": "SPECIFICATION Spec\n" for t in ("a", "b", "c")}})
+    assert tla.check(named)["heading"] == "3 networks in obgp-sp"
+    assert tla.check(tla.start(SPEC))["heading"] == "2 configurations"
     assert tla.config_parts(plain, "cfg/gr5-refresh-one-reach.cfg") == ("gr5", "obgp-rp", "reach")
     assert tla.config_parts(plain, "cfg/case.cfg") == ("line", "obgp-sp", "")
-    assert tla.config_parts(named, "cfg/a.cfg") == ("", "", "a")
+    assert tla.config_parts(plain, "cfg/a.cfg") == ("", "", "a")
     assert tla.config_label(plain, "cfg/gr5-hard-pn.cfg") == "gr5, obgp-hp-pn"
     page = client.get(f"/model-checks/{plain}").text
-    assert "<title>2 networks in 3 modes" in page and "TLC checks MC.tla" in page and ">obgp-rp</span> <span class=\"muted\">reach</span>" in page
+    assert "<title>gr5 and line in 3 modes" in page and "TLC checks MC.tla" in page and ">obgp-rp</span> <span class=\"muted\">reach</span>" in page
     assert "gr5, obgp-rp, reach" in client.get(f"/model-checks/{plain}/config", params={"name": "cfg/gr5-refresh-one-reach.cfg"}).text
-    assert "Route refresh on gr5" in client.get("/model-checks").text
-    assert tla.check(tla.rerun(named))["heading"] == "Route refresh on gr5"
+    assert "gr5 and line in 3 modes" in client.get("/model-checks").text and 'name="title"' not in client.get("/model-checks").text
 
 
 def test_tlc_in_its_container_counts_as_the_lab(lab_files, monkeypatch):
@@ -365,7 +365,7 @@ def test_a_network_fills_the_templates_in_tla_notation_or_is_refused_with_the_re
                      ({**disagree, "as": [0, 0, 1]}, "no as, costs")]:
         with pytest.raises(ValueError, match=why):
             tla.model_network(bad)
-    assert tla.model_modes(["obgp-rp", "bgp", "obgp-sp-pn"]) == ["bgp", "obgp-sp", "obgp-rp", "obgp-sp-pn", "obgp-rp-pn"]
+    assert tla.model_modes(["obgp-rp", "bgp", "obgp-sp-pn"]) == ["bgp", "obgp-rp", "obgp-sp", "obgp-rp-pn", "obgp-sp-pn"]
     assert tla.model_modes(["bgp-pn", "obgp-so-pn"]) == [] and tla.model_modes(["bgp"]) == ["bgp"]
 
 
@@ -479,15 +479,16 @@ def test_a_topology_is_checked_in_bgp_with_its_own_module_and_in_every_mode_of_o
     check_id = tla.from_topology("bad-gadget", by="test")
     assert tla.from_topology("bad-gadget") == check_id  # one check per topology
     entry = tla.check(check_id)
-    assert entry["source"] == {"topology": "bad-gadget", "spec": src} and entry["heading"] == "The topology bad-gadget"
-    assert entry["configs"][0] == "cfg/bad_gadget-bgp.cfg" and len(entry["configs"]) == 9
-    bgp = tla.file_text(check_id, "cfg/bad_gadget-bgp.cfg")
-    assert "\\* mode: bgp" in bgp and tla.module_of(entry, "cfg/bad_gadget-bgp.cfg") == "BGPMC" and tla.module_of(entry, "cfg/bad_gadget-obgp-rp.cfg") == "MC"
+    assert entry["source"] == {"topology": "bad-gadget", "spec": src} and entry["heading"] == "bad-gadget in 9 modes"
+    assert entry["configs"][0] == "cfg/bad-gadget-bgp.cfg" and len(entry["configs"]) == 9
+    bgp = tla.file_text(check_id, "cfg/bad-gadget-bgp.cfg")
+    assert "\\* mode: bgp" in bgp and tla.module_of(entry, "cfg/bad-gadget-bgp.cfg") == "BGPMC" and tla.module_of(entry, "cfg/bad-gadget-obgp-rp.cfg") == "MC"
     assert "<<3,1,200>>" in tla.file_text(check_id, "BGPMC.tla") and "BGP.tla" in tla.files(check_id)
-    net = json.loads(tla.file_text(check_id, "networks/bad_gadget.json"))
+    net = json.loads(tla.file_text(check_id, "networks/bad-gadget.json"))
     assert net["names"] == list(topologies.load("bad-gadget")["routers"]) and {"from": 2, "to": 0, "local_pref": 200} in net["sessions"]
+    assert "bad_gadget_Links ==" in tla.file_text(check_id, "MC.tla") and "\\* network: bad-gadget" in bgp
     page = client.get(f"/model-checks/{check_id}").text
-    assert "/topologies/bad-gadget" in page and ">bgp</span>" in page
+    assert "/topologies/bad-gadget" in page and ">bgp</span>" in page and "The topology bad-gadget, 9 configurations" in client.get("/model-checks").text
     assert "Check in the model" in client.get("/topologies/bad-gadget").text and "Check in the model" not in client.get("/topologies/noble-eu").text
     with pytest.raises(ValueError, match="names the module X"):
         tla.start({"MC.tla": "---- MODULE MC ----\n====\n", "cfg/a.cfg": "SPECIFICATION Spec\n\\* spec: X\n"})

@@ -17,7 +17,6 @@
       <label class="btn cursor-pointer">{{ icon("upload") }}<span data-file>Files</span>
         <input type="file" name="files" multiple required accept=".zip,.tla,.cfg,.json" class="sr-only" onchange="this.form.querySelector('[data-file]').textContent = this.files.length === 1 ? this.files[0].name : this.files.length + ' files'">
       </label>
-      <input name="title" maxlength="80" placeholder="Title" class="input min-w-40 flex-1 py-1.5" aria-label="Title" data-tip="What the check is about. Empty: its networks and modes">
       <input name="spec" value="MC" class="input w-28 py-1.5 font-mono" aria-label="Module" data-tip="The module TLC checks">
       <input name="hours" type="number" min="0.5" max="48" step="0.5" value="4" class="input w-20 py-1.5 tabular-nums" aria-label="Hours per configuration" data-tip="Hours per configuration at most: then its verdict is out of time">
       <button class="btn btn-primary ml-auto">Queue</button>
@@ -35,8 +34,8 @@
     {% for c in checks %}{% set e = c.ended %}
       <tr onclick="location.href = '/model-checks/{{ c.id }}'">
         <td class="w-0 pr-0" onclick="event.stopPropagation()">{% if c.state not in ("running", "queued") and not c.archived %}<label class="hit inline-flex"><input type="checkbox" class="accent-uoft-700 dark:accent-uoft-400" value="{{ c.id }}" aria-label="Pick this check" data-pick></label>{% endif %}</td>
-        <td class="w-full max-w-0 sm:min-w-72 sm:max-w-none"><a href="/model-checks/{{ c.id }}" class="block truncate font-medium">{{ c.heading }}</a>
-          <span class="item-note block"><span class="sm:hidden">{% if e.unexpected %}<span class="font-semibold text-rose-700 dark:text-rose-300">{{ e.unexpected }} unexpected</span>, {% endif %}{{ e.holds }} {{ "holds" if e.holds == 1 else "hold" }}, {{ e.expected }} expected</span><span class="hidden sm:inline">{{ c.spec }}.tla, {{ c.configs | length }} {{ "configuration" if c.configs | length == 1 else "configurations" }}, at most {{ c.hours | round(1) | string | replace(".0", "") }} h each{% if c.by %}, started by {{ c.by }}{% endif %}</span></span></td>
+        <td class="w-full max-w-0"><a href="/model-checks/{{ c.id }}" class="block truncate font-medium">{{ c.heading }}</a>
+          <span class="item-note block truncate"><span class="sm:hidden">{% if e.unexpected %}<span class="font-semibold text-rose-700 dark:text-rose-300">{{ e.unexpected }} unexpected</span>, {% endif %}{{ e.holds }} {{ "holds" if e.holds == 1 else "hold" }}, {{ e.expected }} expected</span><span class="hidden sm:inline">{% if (c.source or {}).topology %}The topology {{ c.source.topology }}, {% elif (c.source or {}).search %}From the simulator, {% endif %}{{ c.configs | length }} {{ "configuration" if c.configs | length == 1 else "configurations" }}, at most {{ c.hours | round(1) | string | replace(".0", "") }} h each{% if c.by %}, started by {{ c.by }}{% endif %}</span></span></td>
         <td class="num muted hidden sm:table-cell">{{ e.holds }}</td>
         <td class="num muted hidden sm:table-cell">{{ e.expected }}</td>
         <td class="num hidden sm:table-cell {{ 'font-semibold text-rose-700 dark:text-rose-300' if e.unexpected else 'muted' }}">{{ e.unexpected }}</td>

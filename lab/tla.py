@@ -195,7 +195,11 @@ def network_view(inst: dict) -> dict:
     later = [[names[e["from"]], names[e["to"]]] for e in events
              if e["kind"] == "up" and pair([e.get("from", 0), e.get("to", 0)]) and frozenset((e.get("from", 0), e.get("to", 0))) in linked]
     changes = [e["kind"] for e in events if e["kind"] in ("withdraw", "announce")]
-    facts = [f"{n} routers", "Gao-Rexford relations" if inst.get("customers") or inst.get("peers") else "no policies",
+    prefs = len({x.get("to") for x in inst.get("sessions") or [] if x.get("local_pref")})
+    policy = ("Gao-Rexford relations" if inst.get("customers") or inst.get("peers") else "") + \
+             (" and " if prefs and (inst.get("customers") or inst.get("peers")) else "") + \
+             (f"local preference at {prefs} router{'s' if prefs > 1 else ''}" if prefs else "")
+    facts = [f"{n} routers", policy or "no policies",
              f"origin {names[origin]}"]
     if len(changes) > 3:
         facts.append(f"the origin withdraws and announces again in turn, {len(changes)} changes")
@@ -239,7 +243,7 @@ TEMPLATES = ("network.tla.in", "network.cfg.in")
 # BGP as a contrast, a module of its own with local preference: bgp.tla.in and bgp.cfg.in, with ${prefs} beside the above.
 BGP_TEMPLATES = ("bgp.tla.in", "bgp.cfg.in")
 MODEL_PRUNING = {"obgp-np": "none", "obgp-sp": "soft", "obgp-hp": "hard", "obgp-rp": "refresh"}
-MODEL_MODES = ("bgp", *(m + t for t in ("", "-pn") for m in MODEL_PRUNING))
+MODEL_MODES = tuple(m for m in simulation.MODES if m == "bgp" or m.removesuffix("-pn") in MODEL_PRUNING)  # in the lab's order
 SESSION_KEYS = {"from", "to", "local_pref"}  # what a session may set for the model
 MAX_MODEL_ROUTERS = 7
 # What a model of one prefix takes from an instance. AS numbers and router IDs are left out: the model breaks
@@ -349,14 +353,15 @@ def from_topology(topology: str, hours: float = HOURS, by: str | None = None) ->
         raise ValueError(f"The simulator cannot play {topology}: {', '.join(e.reasons)}.") from None
     if len(parts) != 1:
         raise ValueError(f"The model has one origin, {topology} has {len(parts)}.")
-    name = re.sub(r"[^A-Za-z0-9_]", "_", topology)[:40]
-    return _from_instance(src, parts[0][1], name, list(MODEL_MODES), hours, by, {"topology": topology, "spec": src}, list(t["routers"]))
+    return _from_instance(src, parts[0][1], topology, list(MODEL_MODES), hours, by, {"topology": topology, "spec": src}, list(t["routers"]))
 
 
 def _from_instance(src: str, inst: dict, name: str, modes: list[str], hours: float, by: str | None, source: dict,
                    names: list[str]) -> str:
     """A check of one network in the modes the model has: the templates of check src filled once per mode, BGP's with
-    its own module where src brings them, with src's other modules."""
+    its own module where src brings them, with src's other modules. name names the network as the lab does, its
+    definitions in TLA+ take it with _ for what TLA+ does not allow in a name."""
+    ident = re.sub(r"[^A-Za-z0-9_]", "_", name)
     bgp = all(t in files(src) for t in BGP_TEMPLATES)
     asked, modes = modes, [m for m in model_modes(modes) if m != "bgp" or bgp]
     if not modes:
@@ -366,15 +371,15 @@ def _from_instance(src: str, inst: dict, name: str, modes: list[str], hours: flo
     tla_in, cfg_in = (string.Template(file_text(src, t)) for t in TEMPLATES)
     got = {n: file_text(src, n) for n in files(src) if n.endswith(".tla") and n != f"{spec}.tla"}
     try:
-        got[f"{spec}.tla"] = tla_in.substitute(values, name=name, per_neighbor="FALSE", pruning="none")
+        got[f"{spec}.tla"] = tla_in.substitute(values, name=ident, per_neighbor="FALSE", pruning="none")
         for m in modes:
             if m == "bgp":
                 b_tla, b_cfg = (string.Template(file_text(src, t)) for t in BGP_TEMPLATES)
                 module = SPEC_NAME.search(b_tla.template)
-                got[f"{module[1] if module else 'BGPMC'}.tla"] = b_tla.substitute(values, name=name)
-                text = b_cfg.substitute(values, name=name)
+                got[f"{module[1] if module else 'BGPMC'}.tla"] = b_tla.substitute(values, name=ident)
+                text = b_cfg.substitute(values, name=ident)
             else:
-                text = cfg_in.substitute(values, name=name, per_neighbor="TRUE" if m.endswith("-pn") else "FALSE",
+                text = cfg_in.substitute(values, name=ident, per_neighbor="TRUE" if m.endswith("-pn") else "FALSE",
                                          pruning=MODEL_PRUNING[m.removesuffix("-pn")])
             got[f"cfg/{name}-{m}.cfg"] = text.rstrip("\n") + f"\n\\* network: {name}\n\\* mode: {m}\n"
     except (KeyError, ValueError) as e:
@@ -386,38 +391,37 @@ def _from_instance(src: str, inst: dict, name: str, modes: list[str], hours: flo
     return start(got, spec, sorted(n for n in got if n.endswith(".cfg")), hours, by=by, source=source)
 
 
-MAX_TITLE = 80
 _TITLES: dict[str, str] = {}  # by check id: its files do not change
 
 
+def _named(items: list[str], one: str) -> str:
+    """Up to two items by name, more counted."""
+    if len(items) <= 2:
+        return " and ".join(items)
+    return f"{len(items)} {one}s"
+
+
 def title_of(entry: dict) -> str:
-    """What a check's pages call it: the title it got, for a check of a simulator case the case, else its networks and
-    modes as its configurations name them, else its module."""
-    if entry.get("title"):
-        return entry["title"]
+    """What a check's pages call it, one scheme for every check: the networks its configurations name, else their
+    count, in the modes they check. Up to two of each by name, more counted."""
     if (got := _TITLES.get(entry["id"])) is not None:
         return got
-    if (src := entry.get("source") or {}).get("topology"):
-        got = _TITLES[entry["id"]] = f"The topology {src['topology']}"
-    elif src.get("search"):
+    nets, modes, rank = set(), set(), {m: i for i, m in enumerate(MODEL_MODES)}
+    for cfg in entry.get("configs") or []:
         try:
-            routers = f", up to {simulation.search(src['search'])['routers']} routers"
-        except (LookupError, KeyError, OSError, ValueError):
-            routers = ""
-        got = _TITLES[entry["id"]] = f"Case {src.get('case')} of the simulator{routers}"
-    else:
-        nets, modes = set(), set()
-        for cfg in entry.get("configs") or []:
-            try:
-                text = (_dir(entry["id"]) / "spec" / cfg).read_text()
-            except OSError:
-                continue
-            if m := NETWORK.search(text):
-                nets.add(m[1])
-            if m := MODE.search(text) or _named_mode(cfg):
-                modes.add(m if isinstance(m, str) else m[1])
-        where = (next(iter(nets)) if len(nets) == 1 else f"{len(nets)} networks") if nets else f"{entry.get('spec', 'MC')}.tla"
-        got = _TITLES[entry["id"]] = where + (f" in {len(modes)} mode{'s' if len(modes) > 1 else ''}" if modes else "")
+            text = (_dir(entry["id"]) / "spec" / cfg).read_text()
+        except OSError:
+            continue
+        if m := NETWORK.search(text):
+            nets.add(m[1])
+        elif _named_mode(cfg):
+            nets.add(topology_of(cfg))
+        if m := MODE.search(text) or _named_mode(cfg):
+            modes.add(m if isinstance(m, str) else m[1])
+    n, case = len(entry.get("configs") or []), (entry.get("source") or {}).get("case")
+    what = f"Case {case}" if case is not None else _named(sorted(nets), "network") if nets else f"{n} configuration{'s' if n != 1 else ''}"
+    how = _named(sorted(modes, key=lambda m: (rank.get(m, len(rank)), m)), "mode")
+    got = _TITLES[entry["id"]] = what + (f" in {how}" if how else "")
     return got
 
 
@@ -483,11 +487,10 @@ def from_zip(data: bytes) -> dict[str, str]:
 
 
 def start(files: dict[str, str], spec: str = "MC", configs: list[str] | None = None, hours: float = HOURS,
-          by: str | None = None, source: dict | None = None, title: str = "") -> str:
+          by: str | None = None, source: dict | None = None) -> str:
     """Keeps the files and queues the check: it runs when nothing runs before it,
-    as a search of the simulator does. title names it on its pages, else title_of says what it checks."""
+    as a search of the simulator does."""
     configs = validate(files, spec, configs or [])
-    title = " ".join(title.split())[:MAX_TITLE]
     if not 0 < hours <= MAX_HOURS:
         raise ValueError(f"Hours per configuration are more than 0 and at most {MAX_HOURS:g}.")
     with _exclusive():
@@ -500,7 +503,7 @@ def start(files: dict[str, str], spec: str = "MC", configs: list[str] | None = N
         entry = {"id": check_id, "started": now.isoformat(timespec="seconds"), "by": by, "spec": spec,
                  "configs": configs, "hours": hours, "state": "queued", "results": {}, "expect": expectations(files, configs),
                  "fingerprint": hashlib.sha256(json.dumps(files, sort_keys=True).encode()).hexdigest()[:16],
-                 **({"source": source} if source else {}), **({"title": title} if title else {})}
+                 **({"source": source} if source else {})}
         write_atomic(d / "check.json", json.dumps(entry, indent=1))
         queue_file().parent.mkdir(parents=True, exist_ok=True)
         write_atomic(queue_file(), json.dumps(queued() + [queue_name(check_id)]))
@@ -605,7 +608,7 @@ def rerun(check_id: str, hours: float = 0, by: str | None = None) -> str:
     entry = check(check_id)
     got = {name: file_text(check_id, name) for name in files(check_id)}
     return start(got, entry["spec"], [c for c in entry["configs"] if c in got], hours or entry["hours"], by=by,
-                 source=entry.get("source"), title=entry.get("title", ""))
+                 source=entry.get("source"))
 
 
 def delete(check_id: str) -> dict:

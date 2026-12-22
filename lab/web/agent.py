@@ -849,19 +849,18 @@ def model_check_log(check_id: str, config: str = "", lines: int = 80) -> dict:
     return {"check": check_id, "config": config, "log": tla.log(check_id, config, lines)}
 
 
-@controlled(lambda files, spec="MC", configs=None, hours=tla.HOURS, title="": f"queue a model check of {spec}.tla with {len(configs or [n for n in files if n.endswith('.cfg')])} configurations")
-def start_model_check(files: dict[str, str], spec: str = "MC", configs: list[str] | None = None, hours: float = tla.HOURS,
-                      title: str = "") -> dict:
+@controlled(lambda files, spec="MC", configs=None, hours=tla.HOURS: f"queue a model check of {spec}.tla with {len(configs or [n for n in files if n.endswith('.cfg')])} configurations")
+def start_model_check(files: dict[str, str], spec: str = "MC", configs: list[str] | None = None, hours: float = tla.HOURS) -> dict:
     """Queues a model check with TLC: files maps names (letters, digits, - and _, ending in .tla or .cfg, configurations
     also under cfg/, networks as .json under networks/) to their text, spec is the module TLC checks, configs the configurations to check, all by default,
     one after another, each at most hours. TLC searches every state with liveness checked at the end, on the CPUs
     the lab may use. Deadlock is not checked. A configuration expects a violation with a line \\* expect: Inv violated,
     for a temporal property \\* expect: Temporal violated. A line \\* network: name draws networks/name.json, a network in the
-    simulator's instance format with names for the routers, beside its configurations. title names the check on its pages,
-    at most 80 characters, else the lab names it by its networks and modes. A line \\* mode: obgp-rp names a configuration's
+    simulator's instance format with names for the routers, beside its configurations. The lab names a check by the networks and
+    modes of its configurations. A line \\* mode: obgp-rp names a configuration's
     mode, else a name topology-pruning-tables does. The files stay on this host, in no result or archive. It waits in the lab's queue as a search does."""
     token = tokens.caller.get()
-    check_id = tla.start(files, spec, configs, hours, by=token["name"] if token else None, title=title)
+    check_id = tla.start(files, spec, configs, hours, by=token["name"] if token else None)
     tokens.record(f"started the model check {check_id}")
     return {"check": check_id}
 

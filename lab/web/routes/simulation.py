@@ -185,9 +185,9 @@ def model_check(request: Request, check_id: str, error: str = ""):
     entry = _check(check_id)
     results, expect, groups = entry.get("results") or {}, entry.get("expect") or {}, {}
     for c in entry["configs"]:
-        topology, result = tla.topology_of(c), results.get(c) or {}
+        net, mode, rest = tla.config_parts(check_id, c)
+        topology, result = net or tla.topology_of(c), results.get(c) or {}
         name = c.removeprefix("cfg/").removesuffix(".cfg")
-        _, mode, rest = tla.config_parts(check_id, c)
         groups.setdefault(topology, []).append({
             "config": c, "label": name.removeprefix(topology + "-") or name, "mode": mode, "rest": rest, "expect": expect.get(c),
             "outcome": tla.outcome(result, expect.get(c)), "error": result.get("error"), "states": result.get("states"),
@@ -206,10 +206,15 @@ def model_check(request: Request, check_id: str, error: str = ""):
     order = ("unexpected", "expected", "time", "holds", None)
     bars = [{"label": k, "total": len(v), "parts": [{"key": o or "left", "n": sum(r["outcome"] == o for r in v)} for o in order]}
             for k, v in sorted(by_mode.items(), key=lambda kv: (rank.get(kv[0], len(rank)), kv[0]))]
-    networks = {}  # per group the network its first configuration with one names
-    for c, n in tla.networks(check_id, entry["configs"]).items():
-        networks.setdefault(tla.topology_of(c), n)
-    return render(request, "model-check.html", nav="model-checks", check=entry, error=error, files=tla.files(check_id),
+    networks = {}  # per group the network its configurations name
+    for n in tla.networks(check_id, entry["configs"]).values():
+        networks.setdefault(n["name"], n)
+    try:
+        spec_from = tla.check(entry["source"]["spec"])["heading"] if (entry.get("source") or {}).get("spec") else None
+    except LookupError:
+        spec_from = None
+    bars = bars if any(b["total"] > 1 for b in bars) else []  # one configuration per mode: the table says it
+    return render(request, "model-check.html", nav="model-checks", check=entry, error=error, files=tla.files(check_id), spec_from=spec_from,
                   groups=[{"name": k, "rows": v, "network": networks.get(k)} for k, v in groups.items()], bars=bars,
                   **_archive_context("check", check_id))
 
@@ -341,7 +346,7 @@ async def model_check_start(request: Request):
             elif name.endswith(".json"):
                 files[f"networks/{name}"] = data.decode("utf-8", errors="replace")
         check_id = tla.start(files, str(form.get("spec") or "MC").removesuffix(".tla"), None, float(form.get("hours") or tla.HOURS),
-                             by="web interface", title=str(form.get("title") or ""))
+                             by="web interface")
     except ValueError as e:
         return RedirectResponse(with_error("/model-checks", str(e)), status_code=303)
     return RedirectResponse(f"/model-checks/{check_id}", status_code=303)

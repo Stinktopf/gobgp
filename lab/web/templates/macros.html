@@ -91,6 +91,11 @@
 {%- endmacro %}
 
 {# The head of a page: back link, title, and the actions of the page. #}
+{# One plain line under the title of a list: what its items are. #}
+{% macro lead(text) -%}
+<p class="muted mb-4 max-w-3xl text-sm">{{ text }}</p>
+{%- endmacro %}
+
 {% macro page_header(back=none, back_label="") -%}
 {% if back %}<a href="{{ back }}" class="hit muted inline-block text-sm hover:text-slate-900 dark:hover:text-white">← {{ back_label }}</a>{% endif %}
 <div class="{{ 'mt-2' if back else '' }} mb-6 flex flex-wrap items-center gap-x-3 gap-y-3">

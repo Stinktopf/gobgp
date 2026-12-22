@@ -1,9 +1,10 @@
 {% extends "base.html" %}
-{% from "macros.html" import delete_button, group_body, group_new_body, icon, list_header, problem %}
+{% from "macros.html" import delete_button, group_body, group_new_body, icon, list_header, problem, lead %}
 {% block title %}Scenarios – OBGP Lab{% endblock %}
 {% block content %}
 {% call list_header("Scenarios", "#scenarios") %}<button type="button" class="btn btn-icon" data-groups-all data-tip="Collapse all" aria-label="Collapse all">{{ icon("chevron-down", "group-chevron") }}</button><a href="/scenarios/new" class="btn btn-primary">{{ icon("add") }}New scenario</a>{% endcall %}
 {{ problem(error) }}
+{{ lead("What happens during a run, step by step: prefixes come and go, links fail and return.") }}
 <div class="card overflow-x-auto lg:overflow-visible">
   <table class="list list-sticky" id="scenarios" data-groups="scenarios">
     <thead><tr><th>Scenario</th><th class="hidden sm:table-cell">Steps</th><th class="hidden md:table-cell">Used by</th><th class="num">Duration</th></tr></thead>

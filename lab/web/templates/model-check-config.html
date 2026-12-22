@@ -9,18 +9,19 @@
 {% block content %}
 <p class="mb-2 flex flex-wrap gap-x-4 text-sm"><a href="/model-checks/{{ check.id }}" class="hit muted hover:text-slate-900 dark:hover:text-white">← {{ check.spec }}.tla</a>{% if check.source %}<a href="/simulation/{{ check.source.search }}/{{ check.source.case }}" class="muted hover:underline">The finding in the simulator</a>{% endif %}</p>
 <div class="mb-2 flex flex-wrap items-center gap-3">
-  <div class="mr-auto min-w-0"><p class="muted font-mono text-sm break-all">{{ label }}</p><h1 class="text-2xl font-semibold tracking-tight">{{ headline }}</h1></div>
+  <h1 class="mr-auto min-w-0 text-2xl font-semibold tracking-tight">{{ headline }}</h1>
   {% if playable %}<a href="/model-checks/{{ check.id }}/play?name={{ config | urlencode }}" class="btn" data-tip="TLC's order of messages, played with GoBGP's decision code on the simulator's map">Play in the simulator</a>{% endif %}
 </div>
 {% if why %}<p class="mb-2 max-w-3xl text-lg text-balance text-slate-600 dark:text-slate-400">{{ why }}</p>{% endif %}
-<p class="muted mb-6 text-sm" id="config-verdict"{% if live %} hx-get="/model-checks/{{ check.id }}/config?name={{ config | urlencode }}" hx-trigger="every 10s" hx-select="#config-verdict" hx-swap="outerHTML"{% endif %}>{% set facts = [] %}{% if outcome is none %}{% set _ = facts.append(verdict) %}{% endif %}{% if result.states is not none %}{% set _ = facts.append("{:,}".format(result.states) ~ " states") %}{% endif %}{% if result.depth is not none %}{% set _ = facts.append("depth " ~ result.depth) %}{% endif %}{% if result.seconds is not none %}{% set _ = facts.append(result.seconds | duration) %}{% endif %}{{ facts | join(", ") }}.</p>
+<p class="muted mb-6 text-sm" id="config-verdict"{% if live %} hx-get="/model-checks/{{ check.id }}/config?name={{ config | urlencode }}" hx-trigger="every 10s" hx-select="#config-verdict" hx-swap="outerHTML"{% endif %}>{% set facts = [] %}{% set _ = facts.append(label) %}{% if outcome is none %}{% set _ = facts.append(verdict) %}{% endif %}{% if result.states is not none %}{% set _ = facts.append("{:,}".format(result.states) ~ " states") %}{% endif %}{% if result.depth is not none %}{% set _ = facts.append("depth " ~ result.depth) %}{% endif %}{% if result.seconds is not none %}{% set _ = facts.append(result.seconds | duration) %}{% endif %}{{ facts | join(", ") }}.</p>
 {% if not trace %}{{ problem(result.error if outcome in ("expected", "unexpected") else "") }}{% endif %}
-{% if network or sequence %}<div class="card mb-6 flex flex-col gap-4 p-4 lg:flex-row lg:items-start">
-  {% if network %}<div class="w-full shrink-0 {{ 'lg:w-72' if sequence }}">
-    <div data-network="{{ network | tojson | forceescape }}" class="pointer-events-none {{ 'h-44' if sequence else 'h-56' }} w-full" role="img" aria-label="The network {{ network.name }}: {{ network.facts }}"></div>
-    <p class="muted mt-1 text-sm text-pretty">{{ network.facts }}</p>
-  </div>{% endif %}
-  {% if sequence %}<div class="min-w-0 flex-1 overflow-x-auto"><div data-seq="{{ sequence | tojson | forceescape }}"></div></div>{% endif %}
+{% if network %}<div class="card mb-4 flex flex-col items-center gap-4 p-4 sm:flex-row">
+  <div class="w-full shrink-0 sm:w-80"><div data-network="{{ network | tojson | forceescape }}" class="pointer-events-none h-48 w-full" role="img" aria-label="The network {{ network.name }}: {{ network.facts }}"></div></div>
+  <div><p class="label mb-1">The network</p><p class="text-sm text-pretty">{{ network.facts }}</p></div>
+</div>{% endif %}
+{% if sequence %}<div class="card mb-6 p-4">
+  <p class="label mb-3">The steps</p>
+  <div class="overflow-x-auto"><div data-seq="{{ sequence | tojson | forceescape }}" class="mx-auto w-fit"></div></div>
 </div>{% endif %}
 <table class="list card mb-6" data-groups="model-check-config" data-fixed data-folded="output,config{{ ',states' if sequence }}">
   {% if trace %}{% call group_body("states", 1, trace | length, "TLC's states") %}

@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "macros.html" import delete_button, group_body, group_new_body, icon, list_header, problem %}
+{% from "macros.html" import delete_button, group_body, group_new_body, icon, list_header, problem, lead %}
 {% block title %}Experiments – OBGP Lab{% endblock %}
 {% block content %}
 {% set total = experiments | selectattr("estimate_s") | sum(attribute="estimate_s") %}
@@ -13,6 +13,7 @@
 <a href="/experiments/new" class="btn btn-primary">{{ icon("add") }}New experiment</a>
 {% endcall %}
 {{ problem(error) }}
+{{ lead("Topologies, scenarios and variants, each combination run several times on real routers.") }}
 
 <dialog id="run-all" class="dialog max-w-md">
   <form method="post" action="/experiments/run-all">

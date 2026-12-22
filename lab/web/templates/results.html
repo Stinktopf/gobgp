@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "macros.html" import result_state, state_badge, visibility_tag, list_header, problem, delete_button, icon, star_button %}
+{% from "macros.html" import result_state, state_badge, visibility_tag, list_header, problem, delete_button, icon, star_button, lead %}
 {% block title %}Results – OBGP Lab{% endblock %}
 {% block content %}
 {% call list_header("Results", "#results") %}
@@ -13,6 +13,7 @@
   </nav>
 {% endcall %}
 {{ problem(error) }}
+{{ lead("The runs of each experiment, their metrics, and the properties every run is checked for.") }}
 <div class="card overflow-x-auto lg:overflow-visible">
   <table class="list list-sticky" id="results">
     <thead><tr>

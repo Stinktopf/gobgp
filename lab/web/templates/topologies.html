@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "macros.html" import delete_button, group_toggle, icon, icon_button, list_header, loading, problem %}
+{% from "macros.html" import delete_button, group_toggle, icon, icon_button, list_header, loading, problem, lead %}
 {% block title %}Topologies – OBGP Lab{% endblock %}
 {% block head %}<script src="{{ static('cytoscape.min.js') }}" defer></script>
 <script src="{{ static('graph.js') }}" defer></script>{% endblock %}
@@ -12,6 +12,7 @@
   <a href="/topologies/new" class="btn btn-primary">{{ icon("add") }}New topology</a>
 {% endcall %}
 {{ problem(error) }}
+{{ lead("The networks experiments run on, one GoBGP router per node.") }}
 {% for name, why in broken.items() %}
 <p class="error mb-2 flex items-center gap-2"><span><span class="font-mono">{{ name }}</span>: {{ why }}</span>{{ delete_button("/topologies/" ~ name ~ "/delete", name, text="The file does not load.") }}</p>
 {% endfor %}

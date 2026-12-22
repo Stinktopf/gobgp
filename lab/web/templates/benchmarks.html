@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "macros.html" import list_header, result_state, icon, star_button %}
+{% from "macros.html" import list_header, result_state, icon, star_button, lead %}
 {% import "partials/benchmark-common.html" as bc %}
 {% block title %}Benchmark – OBGP Lab{% endblock %}
 {% block content %}
@@ -12,6 +12,7 @@
   </nav>
   <a href="/experiments/new?benchmark=1" class="btn btn-primary" data-tip="Is a commit faster than another, in every mode: one result">{{ icon("add") }}New benchmark</a>
 {% endcall %}
+{{ lead("Commits measured against their baseline, and where the routers spend their CPU.") }}
 <div class="card overflow-x-auto lg:overflow-visible">
   <table class="list list-sticky" id="benchmarks">
     <thead><tr><th>Result</th><th class="hidden sm:table-cell">Kind</th><th>Verdict</th><th class="num hidden sm:table-cell">Started</th><th></th></tr></thead>

@@ -347,20 +347,26 @@ FINDING = {"instance": {"family": "gao-rexford", "routers": 4, "origin": 0, "lin
 def test_a_network_fills_the_templates_in_tla_notation_or_is_refused_with_the_reason():
     assert tla.model_network(FINDING["instance"]) == {
         "routers": "{1,2,3,4}", "origin": "1", "links": "{<<1,2>>,<<1,3>>,<<2,3>>,<<2,4>>}", "new": "{}",
-        "customers": "{<<1,2>>,<<1,3>>,<<2,4>>}", "gr": "TRUE", "flaps": "0"}
+        "customers": "{<<1,2>>,<<1,3>>,<<2,4>>}", "gr": "TRUE", "flaps": "0", "prefs": "{}"}
     q, b = 1 << 30, -1
     later = {"routers": 3, "origin": 0, "links": [[0, 1], [1, 2], [0, 2]], "events": [
         {"kind": "down", "from": 0, "to": 2, "after": b}, {"kind": "withdraw", "after": q}, {"kind": "announce", "after": q},
         {"kind": "up", "from": 0, "to": 2, "after": q}]}
     assert tla.model_network(later) == {"routers": "{1,2,3}", "origin": "1", "links": "{<<1,2>>,<<2,3>>}",
-                                       "new": "{<<1,3>>}", "customers": "{}", "gr": "FALSE", "flaps": "2"}
+                                       "new": "{<<1,3>>}", "customers": "{}", "gr": "FALSE", "flaps": "2", "prefs": "{}"}
+    # Local preference per session goes to BGP's module, link costs between ASes count for nothing.
+    disagree = {"routers": 3, "origin": 2, "links": [[0, 1], [0, 2], [1, 2]], "costs": [1, 1, 1],
+                "sessions": [{"from": 1, "to": 0, "local_pref": 200}, {"from": 0, "to": 1, "local_pref": 200}]}
+    assert tla.model_network(disagree)["prefs"] == "{<<2,1,200>>,<<1,2,200>>}"
     for bad, why in [({**FINDING["instance"], "siblings": [[1, 2]]}, "no siblings"), ({**FINDING["instance"], "routers": 8}, "2 to 7"),
                      ({**later, "events": [{"kind": "down", "from": 0, "to": 1, "after": q}]}, "only a link down"),
-                     ({**later, "events": [{"kind": "announce", "after": q}]}, "in turn")]:
+                     ({**later, "events": [{"kind": "announce", "after": q}]}, "in turn"),
+                     ({**disagree, "sessions": [{"from": 1, "to": 0, "deny_export": True}]}, "no sessions"),
+                     ({**disagree, "as": [0, 0, 1]}, "no as, costs")]:
         with pytest.raises(ValueError, match=why):
             tla.model_network(bad)
-    assert tla.model_modes(["obgp-rp", "bgp", "obgp-sp-pn"]) == ["obgp-sp", "obgp-rp", "obgp-sp-pn", "obgp-rp-pn"]
-    assert tla.model_modes(["bgp", "obgp-so-pn"]) == []
+    assert tla.model_modes(["obgp-rp", "bgp", "obgp-sp-pn"]) == ["bgp", "obgp-sp", "obgp-rp", "obgp-sp-pn", "obgp-rp-pn"]
+    assert tla.model_modes(["bgp-pn", "obgp-so-pn"]) == [] and tla.model_modes(["bgp"]) == ["bgp"]
 
 
 def test_a_finding_is_checked_in_every_order_with_the_templates_of_the_newest_check(client, lab_files, monkeypatch):
@@ -460,3 +466,28 @@ def test_a_counterexample_plays_on_the_simulators_map(client, lab_files, monkeyp
     assert 'id="tools"' in page and "Play its counterexample" in page and "Runs on real routers with a problem" in page
     # Without a line \* deliveries: the diagram takes the variable that holds queues of messages.
     assert tla._deliveries("", TRACE.replace("/\\ inbox", "/\\ rib = << <<<<>>>> >>\n/\\ inbox", 1)) == "inbox" and tla._deliveries("\\* deliveries: q\n", TRACE) == "q"
+
+
+def test_a_topology_is_checked_in_bgp_with_its_own_module_and_in_every_mode_of_obgp(client, lab_files):
+    from lab import topology as topologies
+    with pytest.raises(ValueError, match="No model check brings"):
+        tla.from_topology("bad-gadget")
+    bgp_in = "---- MODULE BGPMC ----\nEXTENDS BGP\n${name}_Links == ${links}\n${name}_Pref == ${prefs}\n====\n"
+    bgp_cfg = "SPECIFICATION Spec\nCONSTANTS Routers=${routers} D=${origin} Links<-${name}_Links Pref<-${name}_Pref\n\\* spec: BGPMC\n"
+    src = tla.start({"OBGP.tla": "---- MODULE OBGP ----\n====\n", "BGP.tla": "---- MODULE BGP ----\n====\n", "MC.tla": "---- MODULE MC ----\n====\n",
+                     "cfg/a.cfg": "SPECIFICATION Spec\n", "network.tla.in": TLA_IN, "network.cfg.in": CFG_IN, "bgp.tla.in": bgp_in, "bgp.cfg.in": bgp_cfg})
+    check_id = tla.from_topology("bad-gadget", by="test")
+    assert tla.from_topology("bad-gadget") == check_id  # one check per topology
+    entry = tla.check(check_id)
+    assert entry["source"] == {"topology": "bad-gadget", "spec": src} and entry["heading"] == "The topology bad-gadget"
+    assert entry["configs"][0] == "cfg/bad_gadget-bgp.cfg" and len(entry["configs"]) == 9
+    bgp = tla.file_text(check_id, "cfg/bad_gadget-bgp.cfg")
+    assert "\\* mode: bgp" in bgp and tla.module_of(entry, "cfg/bad_gadget-bgp.cfg") == "BGPMC" and tla.module_of(entry, "cfg/bad_gadget-obgp-rp.cfg") == "MC"
+    assert "<<3,1,200>>" in tla.file_text(check_id, "BGPMC.tla") and "BGP.tla" in tla.files(check_id)
+    net = json.loads(tla.file_text(check_id, "networks/bad_gadget.json"))
+    assert net["names"] == list(topologies.load("bad-gadget")["routers"]) and {"from": 2, "to": 0, "local_pref": 200} in net["sessions"]
+    page = client.get(f"/model-checks/{check_id}").text
+    assert "/topologies/bad-gadget" in page and ">bgp</span>" in page
+    assert "Check in the model" in client.get("/topologies/bad-gadget").text and "Check in the model" not in client.get("/topologies/noble-eu").text
+    with pytest.raises(ValueError, match="names the module X"):
+        tla.start({"MC.tla": "---- MODULE MC ----\n====\n", "cfg/a.cfg": "SPECIFICATION Spec\n\\* spec: X\n"})

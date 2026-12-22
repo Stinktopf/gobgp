@@ -30,7 +30,7 @@ decision code: simulation_searches lists its searches, simulation_search the fin
 simulation_case plays a finding step by step, a page at a time, predict plays one topology and scenario of
 the lab, start_simulation starts a search,
 stop_simulation stops it, simulation_to_lab makes a finding an experiment to start and
-simulation_to_model a model check of its network in every order, model_to_lab the network of a model check an experiment.
+simulation_to_model a model check of its network in every order, topology_to_model one of a small topology of the lab, model_to_lab the network of a model check an experiment.
 start_model_check checks a TLA+ specification with TLC in the queue, model_checks and model_check
 tell the verdicts, model_check_log the end of TLC's output, model_check_play plays a counterexample
 with GoBGP's code and tells where model and code part.
@@ -78,7 +78,7 @@ def server(control: bool) -> MCPServer:
                          ("start_simulation", agent.start_simulation), ("stop_simulation", agent.stop_simulation),
                          ("start_model_check", agent.start_model_check), ("stop_model_check", agent.stop_model_check),
                          ("resume_model_check", agent.resume_model_check), ("rerun_model_check", agent.rerun_model_check),
-                         ("simulation_to_lab", agent.simulation_to_lab), ("simulation_to_model", agent.simulation_to_model), ("model_to_lab", agent.model_to_lab), ("predict_again", agent.predict_again),
+                         ("simulation_to_lab", agent.simulation_to_lab), ("simulation_to_model", agent.simulation_to_model), ("topology_to_model", agent.topology_to_model), ("model_to_lab", agent.model_to_lab), ("predict_again", agent.predict_again),
                          ("fetch_result", agent.fetch_result),
                          ("star", agent.star), ("add_note", agent.add_note), ("edit_note", agent.edit_note)):
             s.tool(name=name, annotations=CONTROL)(with_reasons(fn))

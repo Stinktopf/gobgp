@@ -30,7 +30,7 @@ TLC_SHA256 = "936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88"
 JAVA_IMAGE = "eclipse-temurin:21-jre"
 LAB_JAVA_IMAGE = "obgp-lab/java:21"  # the lab's own name for it: uninstall removes this name, never the shared one
 
-NAME = re.compile(r"^((cfg/)?[A-Za-z0-9_][A-Za-z0-9_-]{0,63}\.(tla|cfg)|networks/[A-Za-z0-9_][A-Za-z0-9_-]{0,63}\.json|network\.(tla|cfg)\.in)$")  # never a leading -: TLC would read an option
+NAME = re.compile(r"^((cfg/)?[A-Za-z0-9_][A-Za-z0-9_-]{0,63}\.(tla|cfg)|networks/[A-Za-z0-9_][A-Za-z0-9_-]{0,63}\.json|(network|bgp)\.(tla|cfg)\.in)$")  # never a leading -: TLC would read an option
 NETWORK = re.compile(r"^\\\*\s*network:\s*([A-Za-z0-9_][A-Za-z0-9_-]{0,63})\s*$", re.M)  # \* network: gr5 draws networks/gr5.json
 MAX_ROUTERS = 16
 MAX_BYTES = 2_000_000  # all files of a check together
@@ -112,7 +112,7 @@ def validate(files: dict[str, str], spec: str, configs: list[str]) -> list[str]:
         raise ValueError(f"At most {MAX_FILES} files.")
     if bad := sorted(n for n in files if not NAME.match(n)):
         raise ValueError("Names are letters, digits, - and _, ending in .tla or .cfg, configurations also under cfg/, "
-                         f"networks as .json under networks/, templates network.tla.in and network.cfg.in: {', '.join(bad[:5])}.")
+                         f"networks as .json under networks/, templates network.tla.in, network.cfg.in, bgp.tla.in and bgp.cfg.in: {', '.join(bad[:5])}.")
     if sum(len(t.encode()) for t in files.values()) > MAX_BYTES:
         raise ValueError(f"The files are larger than {MAX_BYTES // 1_000_000} MB together.")
     if f"{spec}.tla" not in files:
@@ -126,6 +126,8 @@ def validate(files: dict[str, str], spec: str, configs: list[str]) -> list[str]:
     if twice := sorted({c for c in configs if stems.count(c.removeprefix("cfg/")) > 1}):
         raise ValueError(f"Configurations with the same name in and outside cfg/: {', '.join(twice[:5])}.")
     for c in configs:
+        if (m := SPEC.search(files[c])) and f"{m[1]}.tla" not in files:
+            raise ValueError(f"{c} names the module {m[1]}, but {m[1]}.tla is not among the files.")
         if (m := NETWORK.search(files[c])) and f"networks/{m[1]}.json" not in files:
             raise ValueError(f"{c} names the network {m[1]}, but networks/{m[1]}.json is not among the files.")
     for name in sorted(n for n in files if n.startswith("networks/")):
@@ -234,8 +236,11 @@ TEMPORAL = "Temporal"  # \* expect: Temporal violated: TLC names no temporal pro
 # brings network.tla.in and network.cfg.in says how a network fills them, with ${name}, ${routers}, ${origin},
 # ${links}, ${customers}, ${new}, ${gr}, ${flaps}, ${per_neighbor} and ${pruning} in TLA+'s own notation.
 TEMPLATES = ("network.tla.in", "network.cfg.in")
+# BGP as a contrast, a module of its own with local preference: bgp.tla.in and bgp.cfg.in, with ${prefs} beside the above.
+BGP_TEMPLATES = ("bgp.tla.in", "bgp.cfg.in")
 MODEL_PRUNING = {"obgp-np": "none", "obgp-sp": "soft", "obgp-hp": "hard", "obgp-rp": "refresh"}
-MODEL_MODES = tuple(m + t for t in ("", "-pn") for m in MODEL_PRUNING)
+MODEL_MODES = ("bgp", *(m + t for t in ("", "-pn") for m in MODEL_PRUNING))
+SESSION_KEYS = {"from", "to", "local_pref"}  # what a session may set for the model
 MAX_MODEL_ROUTERS = 7
 # What a model of one prefix takes from an instance. AS numbers and router IDs are left out: the model breaks
 # ties by the routers' numbers.
@@ -243,9 +248,10 @@ MODEL_KEYS = {"family", "seed", "routers", "origin", "links", "customers", "peer
 
 
 def model_modes(modes: list[str]) -> list[str]:
-    """The modes of a finding the model has, each with its pair of the other table mode, in the lab's order."""
-    base = {m.removesuffix("-pn") for m in modes if m in MODEL_MODES}
-    return [m for m in MODEL_MODES if m.removesuffix("-pn") in base]
+    """The modes of a finding the model has, in the lab's order: BGP, and each mode of OBGP with its pair of the other
+    table mode. NS-BGP the model does not have."""
+    base = {m.removesuffix("-pn") for m in modes if m in MODEL_MODES and m != "bgp"}
+    return [m for m in MODEL_MODES if (m == "bgp" and "bgp" in modes) or (m != "bgp" and m.removesuffix("-pn") in base)]
 
 
 def _tla_set(items) -> str:
@@ -254,9 +260,15 @@ def _tla_set(items) -> str:
 
 def model_network(inst: dict) -> dict:
     """What the templates get from a network, routers numbered from 1, or ValueError with what the model cannot take:
-    one prefix, Gao-Rexford relations or none, at most one link that comes up at rest after being down from the
-    start, and the origin withdrawing and announcing again before that."""
-    reasons = [f"{k.replace('_', ' ')}" for k in sorted(inst) if k not in MODEL_KEYS and inst[k] not in (None, [], {}, "", 0, False)]
+    one prefix, Gao-Rexford relations or none, local preference per session, at most one link that comes up at rest
+    after being down from the start, and the origin withdrawing and announcing again before that. OBGP's model leaves
+    local preference out: it picks only the path a router forwards on among those admitted, the messages are the same.
+    Link costs count only within an AS, one router per AS has none."""
+    sessions = inst.get("sessions") or []
+    plain = all(set(x) <= SESSION_KEYS for x in sessions)
+    costs = inst.get("as") is None  # the model has one router per AS: costs between ASes count for nothing
+    reasons = [f"{k.replace('_', ' ')}" for k in sorted(inst) if k not in MODEL_KEYS and inst[k] not in (None, [], {}, "", 0, False)
+               and not (k == "sessions" and plain) and not (k == "costs" and costs)]
     if reasons:
         raise ValueError(f"The model has no {', '.join(reasons)}.")
     n = inst.get("routers")
@@ -283,7 +295,8 @@ def model_network(inst: dict) -> dict:
     return {"routers": _tla_set(str(i + 1) for i in range(n)), "origin": str(inst.get("origin", 0) + 1),
             "links": _tla_set(pair(a, b) for a, b in rest), "new": _tla_set([pair(*new)] if new else []),
             "customers": _tla_set(pair(c, p) for p, c in inst.get("customers") or []),
-            "gr": "TRUE" if gr else "FALSE", "flaps": str(flaps)}
+            "gr": "TRUE" if gr else "FALSE", "flaps": str(flaps),
+            "prefs": _tla_set(f"<<{x['from'] + 1},{x['to'] + 1},{x['local_pref']}>>" for x in sessions if x.get("local_pref"))}
 
 
 def spec_source() -> str | None:
@@ -312,28 +325,65 @@ def from_case(search_id: str, case_id: int, hours: float = HOURS, by: str | None
     case_id = found["case"]["id"]  # a finding of the case names it as well
     if existing := for_case(search_id, case_id):
         return existing[0]["id"]
-    modes = model_modes(found["case"]["modes"])
+    return _from_instance(src, found["case"]["instance"], f"case{case_id}", found["case"]["modes"], hours, by,
+                          {"search": search_id, "case": case_id, "spec": src}, [f"r{i}" for i in range(found["case"]["instance"]["routers"])])
+
+
+def from_topology(topology: str, hours: float = HOURS, by: str | None = None) -> str:
+    """Queues a check of a topology of the lab in every order, its origin announcing once, as from_case does for a
+    finding, in every mode the model has. A topology with a check gets that one."""
+    from . import scenario as scenarios
+    from . import topology as topologies
+
+    src = spec_source()
+    if src is None:
+        raise ValueError("No model check brings network.tla.in and network.cfg.in: upload a specification with them first.")
+    if existing := [c for c in checks() if (c.get("source") or {}).get("topology") == topology]:
+        return existing[0]["id"]
+    t = topologies.load(topology)
+    once = scenarios.parse({"name": "model", "steps": [{"announce": {"rate": 1, "for": 1, "lifetime": 86400, "jitter": 0, "max_active": 1}},
+                                                       {"until_stable": {"timeout": 120}}]})
+    try:
+        parts = simulate.to_instances(t, once)
+    except simulate.Unsupported as e:
+        raise ValueError(f"The simulator cannot play {topology}: {', '.join(e.reasons)}.") from None
+    if len(parts) != 1:
+        raise ValueError(f"The model has one origin, {topology} has {len(parts)}.")
+    name = re.sub(r"[^A-Za-z0-9_]", "_", topology)[:40]
+    return _from_instance(src, parts[0][1], name, list(MODEL_MODES), hours, by, {"topology": topology, "spec": src}, list(t["routers"]))
+
+
+def _from_instance(src: str, inst: dict, name: str, modes: list[str], hours: float, by: str | None, source: dict,
+                   names: list[str]) -> str:
+    """A check of one network in the modes the model has: the templates of check src filled once per mode, BGP's with
+    its own module where src brings them, with src's other modules."""
+    bgp = all(t in files(src) for t in BGP_TEMPLATES)
+    asked, modes = modes, [m for m in model_modes(modes) if m != "bgp" or bgp]
     if not modes:
-        raise ValueError(f"The model has none of the modes {', '.join(found['case']['modes'])}.")
-    inst = found["case"]["instance"]
+        raise ValueError(f"The model has none of the modes {', '.join(asked)}.")
     values = model_network(inst)
-    name, spec = f"case{case_id}", check(src)["spec"]
+    spec = check(src)["spec"]
     tla_in, cfg_in = (string.Template(file_text(src, t)) for t in TEMPLATES)
     got = {n: file_text(src, n) for n in files(src) if n.endswith(".tla") and n != f"{spec}.tla"}
     try:
         got[f"{spec}.tla"] = tla_in.substitute(values, name=name, per_neighbor="FALSE", pruning="none")
         for m in modes:
-            got[f"cfg/{name}-{m}.cfg"] = (cfg_in.substitute(values, name=name, per_neighbor="TRUE" if m.endswith("-pn") else "FALSE",
-                                                            pruning=MODEL_PRUNING[m.removesuffix("-pn")]).rstrip("\n")
-                                          + f"\n\\* network: {name}\n\\* mode: {m}\n")
+            if m == "bgp":
+                b_tla, b_cfg = (string.Template(file_text(src, t)) for t in BGP_TEMPLATES)
+                module = SPEC_NAME.search(b_tla.template)
+                got[f"{module[1] if module else 'BGPMC'}.tla"] = b_tla.substitute(values, name=name)
+                text = b_cfg.substitute(values, name=name)
+            else:
+                text = cfg_in.substitute(values, name=name, per_neighbor="TRUE" if m.endswith("-pn") else "FALSE",
+                                         pruning=MODEL_PRUNING[m.removesuffix("-pn")])
+            got[f"cfg/{name}-{m}.cfg"] = text.rstrip("\n") + f"\n\\* network: {name}\n\\* mode: {m}\n"
     except (KeyError, ValueError) as e:
         raise ValueError(f"The templates of check {src} name what a network does not give: {e}.") from None
-    net = {k: v for k, v in inst.items() if k in MODEL_KEYS - {"family", "seed", "asns", "router_ids"}}
-    # The finding's names as the simulator's map writes them, the specification's numbers beside them.
-    got[f"networks/{name}.json"] = json.dumps({**net, "names": [f"r{i}" for i in range(inst["routers"])],
-                                               "numbers": list(range(1, inst["routers"] + 1))}, indent=1)
-    return start(got, spec, sorted(n for n in got if n.endswith(".cfg")), hours, by=by,
-                 source={"search": search_id, "case": case_id, "spec": src})
+    # Sessions with local preference too: the simulator replays BGP with them, and the lab plays them.
+    net = {k: v for k, v in inst.items() if k in (MODEL_KEYS | {"sessions"}) - {"family", "seed", "asns", "router_ids"} and (v or k != "sessions")}
+    # The routers' names as the simulator's map or the topology writes them, the specification's numbers beside them.
+    got[f"networks/{name}.json"] = json.dumps({**net, "names": names, "numbers": list(range(1, inst["routers"] + 1))}, indent=1)
+    return start(got, spec, sorted(n for n in got if n.endswith(".cfg")), hours, by=by, source=source)
 
 
 MAX_TITLE = 80
@@ -347,7 +397,9 @@ def title_of(entry: dict) -> str:
         return entry["title"]
     if (got := _TITLES.get(entry["id"])) is not None:
         return got
-    if (src := entry.get("source") or {}).get("search"):
+    if (src := entry.get("source") or {}).get("topology"):
+        got = _TITLES[entry["id"]] = f"The topology {src['topology']}"
+    elif src.get("search"):
         try:
             routers = f", up to {simulation.search(src['search'])['routers']} routers"
         except (LookupError, KeyError, OSError, ValueError):
@@ -702,6 +754,19 @@ def resources() -> tuple[int, int]:
     return workers, max(2048, min(HEAP_MAX_MB, heap))
 
 
+SPEC = re.compile(r"^\\\*\s*spec:\s*([A-Za-z0-9_][A-Za-z0-9_-]{0,63})\s*$", re.M)  # \* spec: BGPMC checks that module
+SPEC_NAME = re.compile(r"^-+\s*MODULE\s+([A-Za-z0-9_]+)", re.M)
+
+
+def module_of(entry: dict, cfg: str) -> str:
+    """The module TLC checks with a configuration: its line \\* spec:, else the check's."""
+    try:
+        m = SPEC.search((_dir(entry["id"]) / "spec" / cfg).read_text())
+    except OSError:
+        m = None
+    return m[1] if m else entry["spec"]
+
+
 def command(check_id: str, cfg: str, spec: str, workers: int, heap_mb: int) -> tuple[list[str], str | None]:
     """TLC on one configuration: in the Java image, on the CPUs the lab may use, where
     Docker is there, else with the host's java. The container's name, if any."""
@@ -736,7 +801,7 @@ class Interrupted(Exception):
 def _run_one(entry: dict, cfg: str, workers: int, heap_mb: int) -> dict:
     out = out_path(entry["id"], cfg)
     out.parent.mkdir(parents=True, exist_ok=True)
-    args, container = command(entry["id"], cfg, entry["spec"], workers, heap_mb)
+    args, container = command(entry["id"], cfg, module_of(entry, cfg), workers, heap_mb)
     if check(entry["id"])["state"] != "running":
         raise Interrupted
     began, hours = time.monotonic(), hours_of(entry, cfg)

@@ -23,6 +23,7 @@
     </div>
   </div>
   <div class="flex items-center gap-2 max-sm:ml-auto">
+    {% if name and topology.routers | length <= model_routers %}<form method="post" action="/topologies/{{ name }}/model-check"><button class="btn" data-tip="TLC checks the network in every order of messages, its origin announcing once, in every mode the model has">Check in the model</button></form>{% endif %}
     {% if name %}{{ copy_button("/topologies/new?like=" ~ name) }}{{ delete_button("/topologies/" ~ name ~ "/delete", name, used) }}{% endif %}
     <button id="save" class="btn btn-primary" data-tip="Save (Ctrl+S)">Save</button>
   </div>

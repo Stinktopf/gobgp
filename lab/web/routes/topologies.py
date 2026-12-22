@@ -14,6 +14,7 @@ from ... import (
     caida,
     generate,
     sndlib,
+    tla,
     topology,
 )
 from .. import groups
@@ -190,7 +191,17 @@ def topology_page(request: Request, name: str, error: str = ""):
     source = t.get("source") or ""
     names = caida.names(source, {r.get("asn") for r in t["routers"].values()}) if source.startswith("caida/") else {}
     return render(request, "topology.html", nav="topologies", name=name, topology=t, error=error,
-                  used=users("topologies")[name], as_names=names)
+                  used=users("topologies")[name], as_names=names, model_routers=tla.MAX_MODEL_ROUTERS)
+
+
+@router.post("/topologies/{name}/model-check")
+def topology_model_check(name: str):
+    """Checks the topology in every order with the newest specification that has network templates."""
+    try:
+        check_id = tla.from_topology(name, by="web interface")
+    except (LookupError, ValueError, FileNotFoundError) as e:
+        return RedirectResponse(f"/topologies/{name}?{urlencode({'error': str(e)})}", 303)
+    return RedirectResponse(f"/model-checks/{check_id}", 303)
 
 
 @router.post("/topologies/{name}/delete")

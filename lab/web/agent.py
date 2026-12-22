@@ -928,14 +928,28 @@ def simulation_to_model(search_id: str, finding: int, hours: float = tla.HOURS) 
     """Queues a model check of a finding's network in every order of messages, as Check in every order does: the
     network fills network.tla.in and network.cfg.in of the newest check that brings them, once per mode of the finding
     the model has and its pair with the other table mode, each at most hours. A finding with a check gets that one
-    back. The model takes one prefix, Gao-Rexford relations or none, up to 7 routers, a link down from the start
+    back. The model takes one prefix, Gao-Rexford relations or none, local preference per session, up to 7 routers, a link down from the start
     that comes up at rest and the origin withdrawing and announcing again: other networks are refused with the reason.
+    BGP is checked where the specification brings bgp.tla.in and bgp.cfg.in, NS-BGP never.
     model_check tells the verdicts, the simulator's finding links to them."""
     token = tokens.caller.get()
     before = {c["id"] for c in tla.checks()}
     check_id = tla.from_case(search_id, finding, hours, by=token["name"] if token else None)
     if check_id not in before:
         tokens.record(f"checked finding {finding} of the simulator search {search_id} in the model check {check_id}")
+    return {"check": check_id, "new": check_id not in before}
+
+
+@controlled(lambda topology, hours=tla.HOURS: f"check the topology {topology} in every order")
+def topology_to_model(topology: str, hours: float = tla.HOURS) -> dict:
+    """Queues a model check of a topology of the lab in every order of messages, its origin announcing once, as Check in
+    the model on its page does: in BGP and every mode of OBGP the model has, each at most hours, with the templates as
+    simulation_to_model uses them. A topology with a check gets that one back. The same limits as there."""
+    token = tokens.caller.get()
+    before = {c["id"] for c in tla.checks()}
+    check_id = tla.from_topology(topology, hours, by=token["name"] if token else None)
+    if check_id not in before:
+        tokens.record(f"checked the topology {topology} in the model check {check_id}")
     return {"check": check_id, "new": check_id not in before}
 
 

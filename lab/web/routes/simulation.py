@@ -505,6 +505,8 @@ def _model(search_id: str, case_id: int, found: dict) -> dict:
         c = checks[0]
         for m in tla.model_modes(found["case"]["modes"]):
             cfg = f"cfg/case{case_id}-{m}.cfg"
+            if cfg not in c["configs"]:  # a check from before the model had the mode
+                continue
             r = (c.get("results") or {}).get(cfg)
             rows.append({"mode": m, "cfg": cfg, "result": r, "current": c.get("current") == cfg,
                          "error": _violated((r or {}).get("error", ""))})

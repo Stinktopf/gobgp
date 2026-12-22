@@ -77,7 +77,7 @@
         <img src="/assets/mark.svg" alt="" class="size-7 dark:hidden"><img src="/assets/mark-dark.svg" alt="" class="hidden size-7 dark:block">
         <span class="text-sm font-medium text-slate-600 dark:text-slate-300">{{ (stages | selectattr(0, "equalto", nav) | map(attribute=1) | first) or "OBGP Lab" }}</span>
       </button>
-      <a href="/experiments?intro=1" aria-label="OBGP Lab" class="hit flex h-12 shrink-0 items-center gap-2 font-semibold tracking-tight max-sm:hidden lg:h-auto">
+      <a href="/experiments?intro=1" aria-label="OBGP Lab" data-tip="OBGP Lab on {{ host }}" class="hit flex h-12 shrink-0 items-center gap-2 font-semibold tracking-tight max-sm:hidden lg:h-auto">
         <img src="/assets/mark.svg" alt="" class="size-7 dark:hidden"><img src="/assets/mark-dark.svg" alt="" class="hidden size-7 dark:block">
         <span class="hidden sm:inline lg:hidden 2xl:inline">OBGP <span class="font-medium text-uoft-500 dark:text-uoft-300">Lab</span></span>
       </a>
@@ -93,7 +93,6 @@
         <a href="/benchmark" class="nav-link" {% if nav == "benchmark" %}aria-current="page"{% endif %}>Benchmark</a>
       </nav>
       <div class="ml-auto flex shrink-0 items-center gap-3 text-sm">
-        <span class="hidden font-mono text-xs text-slate-500 2xl:inline dark:text-slate-400">{{ host }}</span>
         <button type="button" class="nav-link relative" data-notes-toggle aria-controls="notes" aria-expanded="false" aria-label="Notes" data-tip="{{ ('Notes, ' ~ here_open ~ ' open on this page') if here_open else 'Notes' }}" data-tip-align="end">
           <svg class="icon" aria-hidden="true"><use href="{{ static('icons.svg') }}#note"/></svg><span class="notes-badge" data-notes-badge {% if not here_open %}hidden{% endif %}>{{ here_open }}</span></button>
         <button type="button" id="theme" class="nav-link" data-tip="Switch to dark" data-tip-align="end" aria-label="Switch to dark">

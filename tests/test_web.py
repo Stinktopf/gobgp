@@ -398,7 +398,7 @@ def test_values_beside_a_never_are_best_even_when_equal(client):
     page = client.get("/results/ifip-networking-2026?tab=table&topology=bad-gadget&metric=settle_s").text
     row = next(r for r in page.split("<tr") if "scenario=fill-30&" in r or "scenario=fill-30\"" in r)
     values = re.findall(r'class="([^"]*)" data-value', row)  # the values; their ranges carry the same badge, hidden
-    best, never = sum("bg-emerald-100" in c for c in values), row.count(">never</span>")
+    best, never = sum("bg-uoft-100" in c for c in values), row.count(">never</span>")
     assert never == 1 and best == 1 and "bg-rose-100" in row  # OBGP best, the never of BGP worst
 
 
@@ -409,7 +409,7 @@ def test_values_that_look_the_same_compare_the_same():
 
 def test_sizes_are_neither_best_nor_worst(client):
     sizes = client.get("/results/ifip-networking-2026?tab=table&metric=rib_mean").text
-    assert not any("bg-emerald-100" in c or "bg-rose-100" in c for c in re.findall(r'class="([^"]*)" data-value', sizes))
+    assert not any("bg-uoft-100" in c or "bg-rose-100" in c for c in re.findall(r'class="([^"]*)" data-value', sizes))
 
 
 def test_compare_names_what_only_one_has_and_says_when_nothing_is_shared():
@@ -589,10 +589,10 @@ def test_the_live_view_shows_the_run_its_phase_its_routes_and_what_is_wrong():
                  ">Destinations</dt>", "Highest in this run: 50", "Run <span class=\"font-medium tabular-nums\">14</span>", "10 min left"):
         assert part in html, part
     assert "<svg" not in html.split('aria-label="Running result"')[1].split("</section>")[0]
-    # Waiting for the cluster before the routers sample: violet, no numbers, no problem.
+    # Waiting for the cluster before the routers sample: slate, no numbers, no problem.
     waiting = {**status, "phase": "waiting for the cluster: not ready", "live": [], "attempt": 1, "errors": 0}
     html = common.templates.get_template("partials/lab.html").render(active=SimpleNamespace(name="x-1", status=waiting, experiment=e), left_s=None, machine=None)
-    assert "bg-violet-100" in html and "Destinations</dt>" not in html and "notice-check" not in html and "1 min 30 s" in html
+    assert "bg-slate-100" in html and "Destinations</dt>" not in html and "notice-check" not in html and "1 min 30 s" in html
     # How far a deploy got.
     deploying = common.live_run({**status, "phase": "deploying", "deploy": {"running": 120, "total": 128, "ready": 30}}, e)
     assert deploying["phase"] == "Deploying the routers, 120 of 128 running, 30 ready"
@@ -602,8 +602,8 @@ def test_times_are_marked_best_or_worst_only_beyond_their_resolution(client):
     def row(topology, scenario):
         page = client.get(f"/results/ifip-networking-2026?tab=table&topology={topology}&metric=settle_s").text
         return page.split(f"scenario={scenario}\"", 1)[1].split("</tr>", 1)[0]
-    assert "bg-emerald-100" not in row("germany50", "full-drain-60")  # 5 against 4 s, exact to 2 s
-    assert "bg-emerald-100" in row("noble-eu", "full-drain-60") and "bg-rose-100" in row("noble-eu", "full-drain-60")  # 2 against 36 s
+    assert "bg-uoft-100" not in row("germany50", "full-drain-60")  # 5 against 4 s, exact to 2 s
+    assert "bg-uoft-100" in row("noble-eu", "full-drain-60") and "bg-rose-100" in row("noble-eu", "full-drain-60")  # 2 against 36 s
 
 
 def test_the_table_names_the_primary_comparison_and_corrects_it_by_holm(client, lab_files):

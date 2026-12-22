@@ -5,7 +5,7 @@
 <div class="mx-auto {{ 'max-w-xl' if initial else 'max-w-2xl' }}">
 <h1 class="mb-5 text-2xl font-semibold tracking-tight">Settings</h1>
 {# A message of a form stands above its panel, see the script below; without it at the top. #}
-{% if saved %}<p class="mb-4 text-sm text-emerald-700 dark:text-emerald-400" role="status" data-flash>{{ saved }}</p>{% endif %}
+{% if saved %}<p class="mb-4 text-sm text-uoft-700 dark:text-uoft-400" role="status" data-flash>{{ saved }}</p>{% endif %}
 {% if error %}<p class="error mb-4" role="alert" data-flash>{{ error }}</p>{% endif %}
 
 <div class="space-y-8">
@@ -98,7 +98,7 @@
         <h2 class="section-title" data-tip="Tokens for AI agents over MCP, or scripts over the API&#10;Read: results and status&#10;Control: also start, stop, update">Agents</h2>
       </div>
       {% if waiting %}
-      <ul class="mx-5 mb-4 divide-y divide-violet-200/60 rounded-lg bg-violet-50 text-sm dark:divide-violet-900/50 dark:bg-violet-950/40" aria-label="Waiting for you">
+      <ul class="mx-5 mb-4 divide-y divide-slate-200/60 rounded-lg bg-slate-50 text-sm dark:divide-slate-900/50 dark:bg-slate-950/40" aria-label="Waiting for you">
         {% for a in waiting %}
         <li class="px-4 py-3">
           <div class="flex flex-wrap items-center gap-x-3 gap-y-2">
@@ -185,7 +185,7 @@ export NODE_EXTRA_CA_CERTS=~/.obgp-lab.crt
         <div class="flex items-center gap-2">
           <label for="zenodo-{{ kind }}" class="label" data-tip="Of {{ host }}, with the scopes deposit:write and deposit:actions">{{ label }}</label>
           <span class="muted text-xs">{{ host }}</span>
-          {% if zenodo[kind] %}<span class="ml-auto text-xs text-emerald-700 dark:text-emerald-400">Saved</span>
+          {% if zenodo[kind] %}<span class="ml-auto text-xs text-uoft-700 dark:text-uoft-400">Saved</span>
           <button name="action" value="forget-{{ kind }}" class="text-xs text-slate-500 underline-offset-2 hover:text-rose-700 hover:underline dark:text-slate-400 dark:hover:text-rose-400">Forget</button>{% endif %}
         </div>
         <input id="zenodo-{{ kind }}" name="{{ kind }}" type="password" autocomplete="off" spellcheck="false" class="input mt-1 font-mono" placeholder="{{ 'Empty keeps the saved token' if zenodo[kind] else 'Paste the token' }}">

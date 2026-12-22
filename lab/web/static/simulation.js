@@ -461,7 +461,7 @@
     if (t.verdict) {
       const ok = t.verdict.agree;
       sec.querySelector("[data-state]").innerHTML = `<span class="mr-1.5 rounded px-1.5 py-0.5 font-medium ${ok
-        ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300" : "bg-rose-100 text-rose-800 dark:bg-rose-950 dark:text-rose-300"}">${esc(t.verdict.label)}</span>${esc(t.verdict.steps)}`;
+        ? "bg-uoft-100 text-uoft-800 dark:bg-uoft-950 dark:text-uoft-300" : "bg-rose-100 text-rose-800 dark:bg-rose-950 dark:text-rose-300"}">${esc(t.verdict.label)}</span>${esc(t.verdict.steps)}`;
       t.marks = {};
       window.SimMap.mount(parts, inst, t);
       const box = parts.svg?.closest(".overflow-x-auto");
@@ -478,7 +478,7 @@
     // The verdict of this mode, said outright: the problem of the case, or none.
     const bad = affected.has(t.mode);
     sec.querySelector("[data-state]").innerHTML = `<span class="mr-1.5 rounded px-1.5 py-0.5 font-medium ${bad
-      ? "bg-rose-100 text-rose-800 dark:bg-rose-950 dark:text-rose-300" : "bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300"}">${bad ? "Problem" : "No problem"}</span>${t.cut ? `${t.cut} messages, the first ${messages} shown` : `${messages} messages`}, ${rest(t.result)}`;
+      ? "bg-rose-100 text-rose-800 dark:bg-rose-950 dark:text-rose-300" : "bg-uoft-100 text-uoft-800 dark:bg-uoft-950 dark:text-uoft-300"}">${bad ? "Problem" : "No problem"}</span>${t.cut ? `${t.cut} messages, the first ${messages} shown` : `${messages} messages`}, ${rest(t.result)}`;
     t.marks = marksOf(t);
     const map = window.SimMap.mount(parts, inst, t);
     // On a phone the map is wider than the screen: it opens at its middle, where the routers are, not at its margin.

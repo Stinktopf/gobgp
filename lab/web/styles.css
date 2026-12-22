@@ -10,10 +10,11 @@
    - activity (U of T Blue, from pale to deep): how busy a router or link
      is, in replays only, where origins turn neutral
    - roles (teal): roles of a router on the map of the simulator
-   - status: sky running, emerald done (a ring: failed as predicted),
-     violet waiting (queued) and sweeps, amber runs the simulator cannot
-     predict, rose problems only: errors and failures the simulator did
-     not predict */
+   - status: U of T Blue for what runs (with its dot) and what went well,
+     slate for what waits or carries no judgment, amber a caution (runs
+     the simulator cannot predict, out of time), rose problems only:
+     errors and failures the simulator did not predict
+   - routers 1-8 and the notes' colors: told apart, no meaning */
 @import "tailwindcss";
 @source "./templates";
 
@@ -61,14 +62,14 @@
   --graph-label: #475569;
   --graph-accent: #1e3765;
   --graph-accent-soft: #9bb8eb;
-  --graph-role: #0f766e;  /* route reflectors and route servers, here and in the Simulation */
+  --graph-role: #475569;  /* route reflectors and route servers, here and in the Simulation */
   --graph-problem: #e11d48;  /* a loop, a black hole or a router without its route */
   --graph-on-accent: #ffffff;  /* text on a router with a route */
   --graph-none: #e2e8f0;  /* a router without a route */
   --graph-none-text: #1e293b;
   --graph-none-line: #94a3b8;
-  --graph-waits: #a78bfa;  /* a router that waits for a route refresh */
-  --graph-waits-text: #1e1b4b;
+  --graph-waits: #94a3b8;  /* a router that waits for a route refresh */
+  --graph-waits-text: #0f172a;
   --graph-tip: #0f172a;  /* the speech bubbles of the Simulation's map */
   /* Routers among few, each in its own color, here and in the Simulation: none of the meanings above. */
   --router-1: #0284c7;
@@ -120,14 +121,14 @@
   --graph-label: #cbd5e1;
   --graph-accent: #9bb8eb;
   --graph-accent-soft: #345695;
-  --graph-role: #5eead4;
+  --graph-role: #cbd5e1;
   --graph-problem: #fb7185;
   --graph-on-accent: #0f172a;
   --graph-none: #1e293b;
   --graph-none-text: #cbd5e1;
   --graph-none-line: #94a3b8;
-  --graph-waits: #a78bfa;
-  --graph-waits-text: #1e1b4b;
+  --graph-waits: #64748b;
+  --graph-waits-text: #f8fafc;
   --graph-tip: #1e293b;  /* the speech bubbles of the Simulation's map */
   /* The routers' colors, mixed 30 % toward white. */
   --router-1: #4ea9d8;
@@ -299,8 +300,8 @@
   }
   .dock-job { @apply px-4 py-1 text-sm; }
   /* Numbers offered for sweeps, in a color of their own: neither the blue of a selection nor the amber of a warning. */
-  .sweep-badge { @apply shrink-0 rounded bg-violet-100 px-1.5 py-0.5 font-mono text-xs text-violet-800 dark:bg-violet-950 dark:text-violet-200; }
-  .sweep-field { @apply border-violet-400 ring-1 ring-violet-300 dark:border-violet-500 dark:ring-violet-800; }
+  .sweep-badge { @apply shrink-0 rounded bg-slate-100 px-1.5 py-0.5 font-mono text-xs text-slate-800 dark:bg-slate-950 dark:text-slate-200; }
+  .sweep-field { @apply border-slate-400 ring-1 ring-slate-300 dark:border-slate-500 dark:ring-slate-800; }
   .dock-menu-item { @apply flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-sm whitespace-nowrap pointer-coarse:py-2.5 hover:bg-slate-50 dark:hover:bg-slate-800; }
   .dock-job + .dock-job, [data-queue] > .dock-job:first-child { @apply border-t border-slate-100 dark:border-white/5; }
   .dock-job-head { @apply flex h-9 items-center gap-2; }
@@ -315,9 +316,9 @@
   .dock-run { @apply size-2 rounded-full border-2 border-transparent; }  /* one edge for filled and hollow dots */
   /* As the runs of a result (run_dot in macros.html). */
   .dock-run-pending { @apply bg-slate-200 dark:bg-slate-700; }
-  .dock-run-running { @apply animate-pulse bg-sky-500; }
-  .dock-run-completed { @apply bg-emerald-500; }
-  .dock-run-allowed { @apply border-emerald-500; }
+  .dock-run-running { @apply animate-pulse bg-uoft-500; }
+  .dock-run-completed { @apply bg-uoft-500; }
+  .dock-run-allowed { @apply border-uoft-500; }
   .dock-run-error { @apply bg-rose-500; }
   /* A run that failed a check or broke a property, rest included. */
   .dock-run-failed { @apply border-rose-600; }
@@ -325,20 +326,20 @@
   .dock-run-open { @apply bg-slate-400 dark:bg-slate-500; }
   .dock-run-unmeasured { @apply border-slate-400 dark:border-slate-500; }
   /* The same states as a bar on a phone, where a ring is no color of its own. */
-  .dock-bar-completed { @apply bg-emerald-500; }
-  .dock-bar-allowed { @apply bg-emerald-300 dark:bg-emerald-700; }
+  .dock-bar-completed { @apply bg-uoft-500; }
+  .dock-bar-allowed { @apply bg-uoft-300 dark:bg-uoft-700; }
   .dock-bar-failed { @apply bg-rose-600; }
   .dock-bar-unjudged { @apply bg-amber-300 dark:bg-amber-700; }
   .dock-bar-open { @apply bg-slate-400 dark:bg-slate-500; }
   .dock-bar-unmeasured { @apply bg-slate-400 dark:bg-slate-500; }
   .dock-bar-error { @apply bg-rose-500; }
-  .dock-bar-running { @apply animate-pulse bg-sky-500; }
+  .dock-bar-running { @apply animate-pulse bg-uoft-500; }
   .dock-bar-pending { @apply bg-slate-200 dark:bg-slate-700; }
   body[data-queue-open] .dock-queue { display: block; }
   .drag-handle {
     @apply -ml-1 flex rounded p-0.5 text-slate-300 hover:text-slate-500 focus-visible:outline-2 focus-visible:outline-uoft-500 dark:text-slate-600 dark:hover:text-slate-400;
   }
-  /* A notice above content: slate a limit, emerald passed, rose problems */
+  /* A notice above content: slate a limit, U of T Blue passed, rose problems */
   .notice {
     @apply rounded-lg px-4 py-2 text-sm;
   }
@@ -347,7 +348,7 @@
     @apply bg-slate-100 text-slate-700 dark:bg-white/5 dark:text-slate-300;
   }
   .notice-ok {
-    @apply bg-emerald-50 text-emerald-900 dark:bg-emerald-950/40 dark:text-emerald-200;
+    @apply bg-uoft-50 text-uoft-900 dark:bg-uoft-950/40 dark:text-uoft-200;
   }
   .notice-check {
     @apply bg-rose-50 text-rose-900 dark:bg-rose-950/40 dark:text-rose-200;
@@ -410,14 +411,14 @@
   }
   /* Colors to tell notes apart, each as paper, its tape a shade darker. Done ones turn green. */
   .note-pink { @apply bg-pink-50 ring-pink-200/70 before:bg-pink-200/60 dark:bg-[#3b2230] dark:ring-pink-200/15 dark:before:bg-pink-200/20; }
-  .note-blue { @apply bg-sky-50 ring-sky-200/70 before:bg-sky-200/60 dark:bg-[#1b2d3b] dark:ring-sky-200/15 dark:before:bg-sky-200/20; }
-  .note-violet { @apply bg-violet-50 ring-violet-200/70 before:bg-violet-200/60 dark:bg-[#2c2340] dark:ring-violet-200/15 dark:before:bg-violet-200/20; }
+  .note-blue { @apply bg-uoft-50 ring-uoft-200/70 before:bg-uoft-200/60 dark:bg-[#1b2d3b] dark:ring-uoft-200/15 dark:before:bg-uoft-200/20; }
+  .note-violet { @apply bg-slate-50 ring-slate-200/70 before:bg-slate-200/60 dark:bg-[#2c2340] dark:ring-slate-200/15 dark:before:bg-slate-200/20; }
   .note-orange { @apply bg-orange-50 ring-orange-200/70 before:bg-orange-200/60 dark:bg-[#3d2717] dark:ring-orange-200/15 dark:before:bg-orange-200/20; }
   .note.is-done {
-    @apply bg-emerald-50 text-slate-600 ring-emerald-200/70 dark:bg-[#183226] dark:text-slate-300 dark:ring-emerald-200/15;
+    @apply bg-uoft-50 text-slate-600 ring-uoft-200/70 dark:bg-[#183226] dark:text-slate-300 dark:ring-uoft-200/15;
   }
   .note.is-done::before {
-    @apply bg-emerald-200/60 dark:bg-emerald-200/20;
+    @apply bg-uoft-200/60 dark:bg-uoft-200/20;
   }
   /* Written on the slip itself: no box, the paper is the field. */
   .note-input {
@@ -442,8 +443,8 @@
   }
   .note-swatch.note-yellow { @apply bg-amber-200 dark:bg-amber-300/70; }
   .note-swatch.note-pink { @apply bg-pink-200 dark:bg-pink-300/70; }
-  .note-swatch.note-blue { @apply bg-sky-200 dark:bg-sky-300/70; }
-  .note-swatch.note-violet { @apply bg-violet-200 dark:bg-violet-300/70; }
+  .note-swatch.note-blue { @apply bg-uoft-200 dark:bg-uoft-300/70; }
+  .note-swatch.note-violet { @apply bg-slate-200 dark:bg-slate-300/70; }
   .note-swatch.note-orange { @apply bg-orange-200 dark:bg-orange-300/70; }
   .note-swatch::before { content: none; }
   .note-text {

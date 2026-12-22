@@ -67,7 +67,7 @@
               {% set sa, sb = a.median | shown(metric, digits), b.median | shown(metric, digits) %}
               {% if sa %}{% set change = 100 * (sb - sa) / sa %}
               {% set better = change < 0 %}
-              {% if sa != sb and change | round(0) != 0 %}<span class="ml-1 rounded px-1.5 py-0.5 text-xs font-medium {{ 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300' if not ranked else 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300' if better else 'bg-rose-100 text-rose-800 dark:bg-rose-950 dark:text-rose-300' }}">{{ "%+.0f" | format(change) | replace("-", "−") }} %</span>
+              {% if sa != sb and change | round(0) != 0 %}<span class="ml-1 rounded px-1.5 py-0.5 text-xs font-medium {{ 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300' if not ranked else 'bg-uoft-100 text-uoft-800 dark:bg-uoft-950 dark:text-uoft-300' if better else 'bg-rose-100 text-rose-800 dark:bg-rose-950 dark:text-rose-300' }}">{{ "%+.0f" | format(change) | replace("-", "−") }} %</span>
               {% endif %}{% endif %}
               {% else %}<span class="text-slate-300 dark:text-slate-600" data-tip="Not measured in one of them">–</span>{% endif %}
             </td>

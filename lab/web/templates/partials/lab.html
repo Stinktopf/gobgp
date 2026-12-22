@@ -3,7 +3,7 @@
 {% set s = active.status %}
 {% set r = live_run(s, active.experiment) %}
 {% set run = s.done + 1 if s.done < s.total else s.total %}
-{% set tones = {"wait": "bg-violet-100 text-violet-800 dark:bg-violet-950 dark:text-violet-200",
+{% set tones = {"wait": "bg-slate-100 text-slate-800 dark:bg-slate-950 dark:text-slate-200",
                 "setup": "bg-uoft-50 text-uoft-800 dark:bg-uoft-950 dark:text-uoft-200",
                 "rest": "bg-uoft-50 text-uoft-800 dark:bg-uoft-950 dark:text-uoft-200",
                 "step": "bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-200"} %}
@@ -11,7 +11,7 @@
 <section class="card mb-6 p-5" aria-label="Running result">
   <div class="flex items-start gap-4">
     <div class="min-w-0 flex-1">
-      <div class="label flex items-center gap-2"><span class="size-2 animate-pulse rounded-full bg-sky-500" aria-hidden="true"></span>{{ "Stopping" if active.stopping else "Running" }}</div>
+      <div class="label flex items-center gap-2"><span class="size-2 animate-pulse rounded-full bg-uoft-500" aria-hidden="true"></span>{{ "Stopping" if active.stopping else "Running" }}</div>
       <a href="/results/{{ active.name }}" class="mt-1 block truncate font-mono text-lg font-medium text-uoft-700 hover:underline dark:text-uoft-300"{% if active.experiment.description %} data-tip="{{ active.experiment.description }}"{% endif %}>{{ active.name }}</a>
     </div>
     {% if active.stopping %}

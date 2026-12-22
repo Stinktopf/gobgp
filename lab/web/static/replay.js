@@ -492,7 +492,7 @@ const largest = (values) => values.reduce((m, v) => (v > m ? v : m), 1);
       const line = UI.el("div", "tip-row items-center");
       const dot = UI.el("span", "size-2 shrink-0 rounded-full");
       dot.style.background = color(name);
-      line.append(dot, UI.el("span", "font-mono", name), UI.el("span", passed || allowed ? "text-emerald-300" : "text-rose-300", passed ? "passed" : allowed ? "failed, allowed" : "failed"));
+      line.append(dot, UI.el("span", "font-mono", name), UI.el("span", passed || allowed ? "text-uoft-300" : "text-rose-300", passed ? "passed" : allowed ? "failed, allowed" : "failed"));
       const shown = problems.slice(0, 5).map((p) => UI.el("div", "tip-row pl-4 text-slate-300", p));
       if (problems.length > 5) shown.push(UI.el("div", "tip-row pl-4 text-slate-400", `and ${problems.length - 5} more`));
       return [line, ...shown];
@@ -505,7 +505,7 @@ const largest = (values) => values.reduce((m, v) => (v > m ? v : m), 1);
       dot.style.background = color(name);
       line.append(dot, UI.el("span", "font-mono", name));
     }
-    line.append(UI.el("span", stable ? "text-emerald-300" : "text-rose-300", stable ? "at rest" : "not at rest in time"));
+    line.append(UI.el("span", stable ? "text-uoft-300" : "text-rose-300", stable ? "at rest" : "not at rest in time"));
     return line;
   }
 

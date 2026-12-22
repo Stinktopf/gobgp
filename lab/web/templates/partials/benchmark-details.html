@@ -78,7 +78,7 @@
             <span class="mt-1 block h-1 rounded-full bg-uoft-600/70 dark:bg-uoft-300/70" style="width: {{ (100 * h.flat / top) | round(1) }}%"></span>
           </td>
           <td class="px-3 py-1.5 text-right tabular-nums">{{ "%.2f" | format(h.flat) }}</td>
-          {% if p.against %}<td class="px-4 py-1.5 text-right tabular-nums {{ 'text-emerald-700 dark:text-emerald-300' if h.shown and h.change < 0 else 'text-rose-700 dark:text-rose-300' if h.shown else 'muted' }}"{% if not h.shown %} data-tip="Within what the A/A twin shows: timing"{% endif %}>{{ "%+.2f" | format(h.change) | replace("-", "−") }}</td>{% endif %}
+          {% if p.against %}<td class="px-4 py-1.5 text-right tabular-nums {{ 'text-uoft-700 dark:text-uoft-300' if h.shown and h.change < 0 else 'text-rose-700 dark:text-rose-300' if h.shown else 'muted' }}"{% if not h.shown %} data-tip="Within what the A/A twin shows: timing"{% endif %}>{{ "%+.2f" | format(h.change) | replace("-", "−") }}</td>{% endif %}
         </tr>
       {% endfor %}
       </tbody>
@@ -91,8 +91,8 @@
 {% if flame %}{% set f = flame %}
 {# The hues of the main branches, none green or red: those tell a change. Two shades each, by depth, so that a call stands apart from its caller. #}
 {% set BRANCHES = [
-  ["bg-sky-100 text-sky-950 dark:bg-sky-400/20 dark:text-sky-50", "bg-sky-200 text-sky-950 dark:bg-sky-400/35 dark:text-sky-50"],
-  ["bg-violet-100 text-violet-950 dark:bg-violet-400/20 dark:text-violet-50", "bg-violet-200 text-violet-950 dark:bg-violet-400/35 dark:text-violet-50"],
+  ["bg-uoft-100 text-uoft-950 dark:bg-uoft-400/20 dark:text-uoft-50", "bg-uoft-200 text-uoft-950 dark:bg-uoft-400/35 dark:text-uoft-50"],
+  ["bg-slate-100 text-slate-950 dark:bg-slate-400/20 dark:text-slate-50", "bg-slate-200 text-slate-950 dark:bg-slate-400/35 dark:text-slate-50"],
   ["bg-amber-100 text-amber-950 dark:bg-amber-400/20 dark:text-amber-50", "bg-amber-200 text-amber-950 dark:bg-amber-400/35 dark:text-amber-50"],
   ["bg-cyan-100 text-cyan-950 dark:bg-cyan-400/20 dark:text-cyan-50", "bg-cyan-200 text-cyan-950 dark:bg-cyan-400/35 dark:text-cyan-50"],
   ["bg-indigo-100 text-indigo-950 dark:bg-indigo-400/20 dark:text-indigo-50", "bg-indigo-200 text-indigo-950 dark:bg-indigo-400/35 dark:text-indigo-50"],
@@ -112,7 +112,7 @@
     {% if not p.against %}<span class="ml-auto flex items-center gap-1 text-slate-500 dark:text-slate-400">{% for b in BRANCHES[:3] %}<span class="size-3 rounded-sm {{ b[1] }}"></span>{% endfor %}a color per branch</span>{% endif %}
     {% if p.against %}<span class="ml-auto flex flex-wrap items-center gap-x-3 gap-y-1 text-slate-500 dark:text-slate-400">
       <span class="flex items-center gap-1" data-tip="Against {{ p.against }}, darker from 20 %"><span class="size-3 rounded-sm bg-slate-100 dark:bg-white/15"></span>no change beyond A/A</span>
-      <span class="flex items-center gap-1"><span class="size-3 rounded-sm bg-emerald-100 dark:bg-emerald-400/20"></span><span class="size-3 rounded-sm bg-emerald-200 dark:bg-emerald-400/40"></span>faster</span>
+      <span class="flex items-center gap-1"><span class="size-3 rounded-sm bg-uoft-100 dark:bg-uoft-400/20"></span><span class="size-3 rounded-sm bg-uoft-200 dark:bg-uoft-400/40"></span>faster</span>
       <span class="flex items-center gap-1"><span class="size-3 rounded-sm bg-rose-100 dark:bg-rose-400/20"></span><span class="size-3 rounded-sm bg-rose-200 dark:bg-rose-400/40"></span>slower or new</span>
     </span>{% endif %}
   </div>
@@ -122,8 +122,8 @@
       {% set tone_class = "bg-slate-200 text-slate-900 dark:bg-white/25 dark:text-white" if x.root
          else "bg-rose-200 text-rose-950 dark:bg-rose-400/40 dark:text-rose-50" if x.new or (c is not none and c >= 0.2)
          else "bg-rose-100 text-rose-950 dark:bg-rose-400/20 dark:text-rose-50" if c is not none and c > 0
-         else "bg-emerald-200 text-emerald-950 dark:bg-emerald-400/40 dark:text-emerald-50" if c is not none and c <= -0.2
-         else "bg-emerald-100 text-emerald-950 dark:bg-emerald-400/20 dark:text-emerald-50" if c is not none and c < 0
+         else "bg-uoft-200 text-uoft-950 dark:bg-uoft-400/40 dark:text-uoft-50" if c is not none and c <= -0.2
+         else "bg-uoft-100 text-uoft-950 dark:bg-uoft-400/20 dark:text-uoft-50" if c is not none and c < 0
          else "bg-slate-100 text-slate-700 dark:bg-white/15 dark:text-slate-300" if p.against
          else BRANCHES[x.branch % BRANCHES | length][x.depth % 2] %}
       {% set labelled = x.width > 0.06 %}

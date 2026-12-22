@@ -340,7 +340,7 @@
         // The name of the parameter, as experiments list it.
         const name = input(ref, (v) => { if (!renameParam(ref, v)) name.value = ref; else { edited(n); render(); } },
           { tip: "Parameter name for sweeps" });
-        name.className = "input sweep-field mt-1 py-0.5 font-mono text-xs text-violet-800 dark:text-violet-200";
+        name.className = "input sweep-field mt-1 py-0.5 font-mono text-xs text-slate-800 dark:text-slate-200";
         name.value = ref;
         wrap.append(name);
       }

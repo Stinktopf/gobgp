@@ -52,7 +52,7 @@
 
 {# The big picture over the workload, every mode at once: how much CPU and what share goes where. For a benchmark, what the candidate changed. #}
 {# Soft, as the call tree: the shares tell apart, the numbers in them stay readable. #}
-{% set SHARE = {"routing": "bg-uoft-200 dark:bg-uoft-400/45", "io": "bg-sky-200 dark:bg-sky-400/35", "gc": "bg-violet-200 dark:bg-violet-400/35",
+{% set SHARE = {"routing": "bg-uoft-200 dark:bg-uoft-400/45", "io": "bg-uoft-200 dark:bg-uoft-400/35", "gc": "bg-slate-200 dark:bg-slate-400/35",
                 "api": "bg-slate-300 dark:bg-white/25", "other": "bg-slate-100 dark:bg-white/10"} %}
 {% if overview.bars %}{% set O = overview %}
 <section class="card mb-4 overflow-hidden">
@@ -76,7 +76,7 @@
       </div>
       <span class="text-right tabular-nums whitespace-nowrap">{{ "%.1f" | format(b.seconds) }} s</span>
       {% if O.pair %}{% if b.change is defined and b.change is not none %}{% set beyond = b.beyond and (b.change | abs) >= 0.05 %}
-      <span class="text-right tabular-nums whitespace-nowrap {{ 'muted' if not beyond else 'text-emerald-700 dark:text-emerald-300' if b.change < 0 else 'text-rose-700 dark:text-rose-300' }}"
+      <span class="text-right tabular-nums whitespace-nowrap {{ 'muted' if not beyond else 'text-uoft-700 dark:text-uoft-300' if b.change < 0 else 'text-rose-700 dark:text-rose-300' }}"
             data-tip="Against {{ g.bars[0].variant }}: shift of the runs paired by seed, {{ b.n }} pairs{{ ', within the margin or the noise' if not beyond }}">{{ ("%+.1f" | format(b.change) | replace("-", "−")) if (b.change | abs) >= 0.05 else "0.0" }} %</span>
       {% else %}<span></span>{% endif %}{% endif %}
       {% endfor %}
@@ -130,7 +130,7 @@
         <td class="hidden px-4 py-2 text-right tabular-nums whitespace-nowrap sm:table-cell">{% if r.drawn %}<span data-tip="{{ '%+.1f' | format(r.lo) | replace('-', '−') }} to {{ '%+.1f' | format(r.hi) | replace('-', '−') }} %, {{ r.n }} pairs{% if r.aa_s is not none %}, A/A {{ '%+.1f' | format(r.aa_s) | replace('-', '−') }} %{% endif %}">{{ "%+.1f" | format(r.s) | replace("-", "−") }} %</span>{% else %}–{% endif %}</td>
         {% set ch = (overview.changes | selectattr("mode", "equalto", r.baseline) | first) if overview.changes else none %}
         {% for x in (ch.cells[1:] if ch else macro_metrics[1:]) %}{% set beyond = ch and x.beyond and x.change is not none and (x.change | abs) >= 0.05 %}
-        <td class="hidden px-3 py-2 text-right tabular-nums whitespace-nowrap lg:table-cell {{ 'muted' if not beyond else 'text-emerald-700 dark:text-emerald-300' if x.change < 0 else 'text-rose-700 dark:text-rose-300' }}">{% if ch and x.change is not none %}{{ ("%+.1f" | format(x.change) | replace("-", "−")) if (x.change | abs) >= 0.05 else "0.0" }} %{% else %}–{% endif %}</td>
+        <td class="hidden px-3 py-2 text-right tabular-nums whitespace-nowrap lg:table-cell {{ 'muted' if not beyond else 'text-uoft-700 dark:text-uoft-300' if x.change < 0 else 'text-rose-700 dark:text-rose-300' }}">{% if ch and x.change is not none %}{{ ("%+.1f" | format(x.change) | replace("-", "−")) if (x.change | abs) >= 0.05 else "0.0" }} %{% else %}–{% endif %}</td>
         {% endfor %}
         <td class="hidden px-4 py-2 sm:table-cell"><span data-tip="{{ bc.WHY.get(r.verdict, '') }}{% if bc.ROUTES[r.routes] is defined %}&#10;{{ bc.ROUTES[r.routes] }}{% endif %}">{{ state_badge(r.verdict) }}</span></td>
       </tr>
@@ -172,7 +172,7 @@
       <tbody class="divide-y divide-slate-100 dark:divide-white/5">
       {% for a in R.axes %}{% set beyond = a.change is not none and (a.change | abs) >= 0.05 and (a.change | abs) > a.noise and a.low is not none and (a.low > 0 or a.high < 0) %}
         <tr><td class="py-1.5">{{ a.label }}</td>
-          <td class="py-1.5 text-right tabular-nums {{ 'muted' if not beyond else 'text-emerald-700 dark:text-emerald-300' if a.change < 0 else 'text-rose-700 dark:text-rose-300' }}">{% if a.change is not none %}{{ ("%+.1f" | format(a.change) | replace("-", "−")) if (a.change | abs) >= 0.05 else "0.0" }} %{% else %}–{% endif %}</td>
+          <td class="py-1.5 text-right tabular-nums {{ 'muted' if not beyond else 'text-uoft-700 dark:text-uoft-300' if a.change < 0 else 'text-rose-700 dark:text-rose-300' }}">{% if a.change is not none %}{{ ("%+.1f" | format(a.change) | replace("-", "−")) if (a.change | abs) >= 0.05 else "0.0" }} %{% else %}–{% endif %}</td>
           {% if R.band %}<td class="muted py-1.5 text-right tabular-nums">±{{ "%.1f" | format(a.noise) }} %</td>{% endif %}</tr>
       {% endfor %}
       </tbody>

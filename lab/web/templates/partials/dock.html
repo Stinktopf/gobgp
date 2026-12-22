@@ -53,7 +53,7 @@
   <div class="mx-auto flex h-12 max-w-6xl items-center gap-3 px-4 text-sm">
     {% if active %}
     {% set s = active.status %}
-    <span class="size-2 shrink-0 animate-pulse rounded-full bg-sky-500" role="img" aria-label="Running"></span>
+    <span class="size-2 shrink-0 animate-pulse rounded-full bg-uoft-500" role="img" aria-label="Running"></span>
     <a href="/results/{{ active.name }}" class="min-w-0 truncate font-mono font-medium hover:underline">{{ active.name }}</a>
     <span class="muted hidden shrink-0 tabular-nums sm:inline">{{ s.done }}/{{ s.total }}</span>
     <div class="hidden h-1.5 w-32 shrink-0 overflow-hidden rounded-full bg-slate-200 md:block dark:bg-slate-800">
@@ -66,7 +66,7 @@
     {% if queue and gpu_wait_s %}<span class="hidden shrink-0 text-rose-800 sm:inline dark:text-rose-300" data-tip="Others use a GPU, the next result waits">Next waits for an idle GPU</span>{% endif %}
     {% elif searching %}
     {# A search of the simulator: no cluster needed. #}
-    <span class="size-2 shrink-0 animate-pulse rounded-full bg-sky-500" role="img" aria-label="Running"></span>
+    <span class="size-2 shrink-0 animate-pulse rounded-full bg-uoft-500" role="img" aria-label="Running"></span>
     <a href="/simulation/{{ searching.id }}" class="min-w-0 truncate font-medium hover:underline">Simulator search</a>
     <span class="muted hidden shrink-0 tabular-nums sm:inline">{{ ((searching.progress or 0) * 100) | round | int }} %</span>
     <div class="hidden h-1.5 w-32 shrink-0 overflow-hidden rounded-full bg-slate-200 md:block dark:bg-slate-800">
@@ -76,7 +76,7 @@
     {% if searching.deaths %}<span class="hidden shrink-0 text-rose-800 sm:inline dark:text-rose-300" data-tip="{{ searching.died or 'Its worker ended' }}. A search fails once its worker ends {{ deaths_max | default(2) }} times.">Began again</span>{% endif %}
     {% elif checking %}
     {# A model check with TLC: no cluster needed. #}
-    <span class="size-2 shrink-0 animate-pulse rounded-full bg-sky-500" role="img" aria-label="Running"></span>
+    <span class="size-2 shrink-0 animate-pulse rounded-full bg-uoft-500" role="img" aria-label="Running"></span>
     <a href="/model-checks/{{ checking.id }}" class="min-w-0 truncate font-medium hover:underline" data-tip="TLC checks {{ checking.spec }}.tla, {{ checking.current or 'starting' }}">Model check</a>
     <span class="muted hidden shrink-0 tabular-nums sm:inline">{{ checking.done }}/{{ checking.total }}</span>
     <div class="hidden h-1.5 w-32 shrink-0 overflow-hidden rounded-full bg-slate-200 md:block dark:bg-slate-800">
@@ -87,7 +87,7 @@
     {% elif answering %}
     {# The simulator's new answer for a result: no cluster needed. #}
     {% set share = (answering.done / answering.total) if answering.total else 0 %}
-    <span class="size-2 shrink-0 animate-pulse rounded-full bg-sky-500" role="img" aria-label="Running"></span>
+    <span class="size-2 shrink-0 animate-pulse rounded-full bg-uoft-500" role="img" aria-label="Running"></span>
     <a href="/results/{{ answering.name }}" class="min-w-0 truncate hover:underline" data-tip="The simulator answers it again"><span class="font-medium">Simulator</span> <span class="font-mono">{{ answering.name }}</span></a>
     <span class="muted hidden shrink-0 tabular-nums sm:inline">{{ (share * 100) | round | int }} %</span>
     <div class="hidden h-1.5 w-32 shrink-0 overflow-hidden rounded-full bg-slate-200 md:block dark:bg-slate-800">
@@ -159,7 +159,7 @@
     {% if active %}
     <section class="dock-job" data-job="{{ active.name }}" data-open-default>
       <div class="dock-job-head">
-        <span class="-ml-1 flex w-5 shrink-0 justify-center"><span class="size-1.5 rounded-full bg-sky-500"></span></span>
+        <span class="-ml-1 flex w-5 shrink-0 justify-center"><span class="size-1.5 rounded-full bg-uoft-500"></span></span>
         {{ toggle(active.name) }}
         <a href="/results/{{ active.name }}" class="min-w-0 flex-1 truncate font-mono font-medium hover:underline">{{ active.name }}</a>
         <span class="muted text-xs">running</span>
@@ -169,7 +169,7 @@
     {% elif searching %}
     <section class="dock-job">
       <div class="dock-job-head">
-        <span class="-ml-1 flex w-5 shrink-0 justify-center"><span class="size-1.5 rounded-full bg-sky-500"></span></span>
+        <span class="-ml-1 flex w-5 shrink-0 justify-center"><span class="size-1.5 rounded-full bg-uoft-500"></span></span>
         <a href="/simulation/{{ searching.id }}" class="min-w-0 flex-1 truncate font-medium hover:underline">Simulator search, up to {{ searching.routers }} routers</a>
         <span class="muted text-xs">running</span>
       </div>
@@ -177,7 +177,7 @@
     {% elif checking %}
     <section class="dock-job">
       <div class="dock-job-head">
-        <span class="-ml-1 flex w-5 shrink-0 justify-center"><span class="size-1.5 rounded-full bg-sky-500"></span></span>
+        <span class="-ml-1 flex w-5 shrink-0 justify-center"><span class="size-1.5 rounded-full bg-uoft-500"></span></span>
         <a href="/model-checks/{{ checking.id }}" class="min-w-0 flex-1 truncate font-medium hover:underline">Model check of {{ checking.spec }}.tla, {{ checking.done }} of {{ checking.total }} configurations</a>
         <form method="post" action="/queue/cancel?name=tla%3A{{ checking.id }}"><button class="btn btn-icon btn-quiet-danger" data-tip="Stop" data-tip-align="end" aria-label="Stop" data-confirm="Stop the model check?" data-confirm-text="The verdicts it has stay.">{{ icon("close") }}</button></form>
       </div>

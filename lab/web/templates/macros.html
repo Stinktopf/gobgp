@@ -1,26 +1,26 @@
 {% macro state_badge(state) -%}
 {% set styles = {
-  "running": "bg-sky-100 text-sky-800 dark:bg-sky-950 dark:text-sky-300",
-  "analysing": "bg-sky-100 text-sky-800 dark:bg-sky-950 dark:text-sky-300",
-  "queued": "bg-violet-100 text-violet-800 dark:bg-violet-950 dark:text-violet-200",
-  "passed": "bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300",
-  "finished": "bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300",
+  "running": "bg-white text-uoft-700 ring-1 ring-inset ring-uoft-200 dark:bg-transparent dark:text-uoft-300 dark:ring-uoft-800",
+  "analysing": "bg-white text-uoft-700 ring-1 ring-inset ring-uoft-200 dark:bg-transparent dark:text-uoft-300 dark:ring-uoft-800",
+  "queued": "bg-white text-slate-600 ring-1 ring-inset ring-slate-200 dark:bg-transparent dark:text-slate-300 dark:ring-slate-700",
+  "passed": "bg-uoft-100 text-uoft-800 dark:bg-uoft-950 dark:text-uoft-300",
+  "finished": "bg-uoft-100 text-uoft-800 dark:bg-uoft-950 dark:text-uoft-300",
   "interrupted": "bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300",
   "stopped": "bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300",
   "failed": "bg-rose-100 text-rose-800 dark:bg-rose-950 dark:text-rose-300",
   "did not pass": "bg-rose-100 text-rose-800 dark:bg-rose-950 dark:text-rose-300",
-  "faster": "bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300",
+  "faster": "bg-uoft-100 text-uoft-800 dark:bg-uoft-950 dark:text-uoft-300",
   "slower": "bg-rose-100 text-rose-800 dark:bg-rose-950 dark:text-rose-300",
   "behaves differently": "bg-rose-100 text-rose-800 dark:bg-rose-950 dark:text-rose-300",
   "faster, worse elsewhere": "bg-rose-100 text-rose-800 dark:bg-rose-950 dark:text-rose-300",
-  "holds": "bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300",
+  "holds": "bg-uoft-100 text-uoft-800 dark:bg-uoft-950 dark:text-uoft-300",
   "violated as expected": "bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300",
   "unexpected": "bg-rose-100 text-rose-800 dark:bg-rose-950 dark:text-rose-300",
   "violated": "bg-rose-100 text-rose-800 dark:bg-rose-950 dark:text-rose-300",
   "out of time": "bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300",
 } %}
 <span class="inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-xs font-medium whitespace-nowrap {{ styles.get(state, styles['stopped']) }}">
-  {%- if state in ("running", "analysing") %}<span class="size-1.5 animate-pulse rounded-full bg-sky-500"></span>{% endif %}{{ state }}
+  {%- if state in ("running", "analysing") %}<span class="size-1.5 animate-pulse rounded-full bg-uoft-500"></span>{% endif %}{{ state }}
 </span>
 {%- endmacro %}
 
@@ -51,11 +51,11 @@
 {# A run's state as a dot: done, failed (a check or a property), allowed (failed as the simulator predicted), error. #}
 {% macro run_dot(state) -%}
 {% set styles = {
-  "completed": "border-transparent bg-emerald-500", "allowed": "border-emerald-500",
+  "completed": "border-transparent bg-uoft-500", "allowed": "border-uoft-500",
   "failed": "border-rose-600", "unjudged": "border-amber-500", "open": "border-transparent bg-slate-400 dark:bg-slate-500",
   "unanswered": "border-transparent bg-amber-500",
   "unmeasured": "border-slate-400 dark:border-slate-500",
-  "error": "border-transparent bg-rose-500", "running": "border-transparent animate-pulse bg-sky-500",
+  "error": "border-transparent bg-rose-500", "running": "border-transparent animate-pulse bg-uoft-500",
   "pending": "border-transparent bg-slate-200 dark:bg-slate-700",
 } %}
 <span role="img" aria-label="{{ run_state(state) }}" class="inline-block size-2.5 rounded-full border-2 {{ styles[state] }}"></span>
@@ -231,8 +231,8 @@
 
 {% macro cluster_badge(cs) %}
 {% set asleep = cs.status == "Stopped" and not cs.manual_off %}
-{% set badge = "bg-sky-100 text-sky-800 dark:bg-sky-950 dark:text-sky-300" if cs.busy else "bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300" if cs.status == "Running" else "bg-rose-100 text-rose-800 dark:bg-rose-950 dark:text-rose-300" if cs.status == "Stopped" else "bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300" %}
-{% if asleep %}{% set badge = "bg-sky-100 text-sky-800 dark:bg-sky-950 dark:text-sky-300" %}{% endif %}
+{% set badge = "bg-uoft-100 text-uoft-800 dark:bg-uoft-950 dark:text-uoft-300" if cs.busy else "bg-uoft-100 text-uoft-800 dark:bg-uoft-950 dark:text-uoft-300" if cs.status == "Running" else "bg-rose-100 text-rose-800 dark:bg-rose-950 dark:text-rose-300" if cs.status == "Stopped" else "bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300" %}
+{% if asleep %}{% set badge = "bg-uoft-100 text-uoft-800 dark:bg-uoft-950 dark:text-uoft-300" %}{% endif %}
         <span class="inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium {{ badge }}" role="status" aria-live="polite" {% if asleep %}data-tip="New jobs wake the cluster"{% endif %}>
           <span class="size-1.5 rounded-full bg-current {% if cs.busy %}animate-pulse{% endif %}" aria-hidden="true"></span>
           {% if cs.busy %}{{ {"start": "Starting…", "apply": "Applying changes…", "stop": "Stopping…", "idle-stop": "Going idle…"}.get(cs.action, "Working…") }}{% else %}{{ "Idle" if asleep else (cs.status or "Checking") }}{% endif %}

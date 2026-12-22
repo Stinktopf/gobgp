@@ -9,7 +9,7 @@
         {{ cluster_badge(cs) }}
       </div>
       <div class="muted flex flex-wrap items-center gap-x-4 gap-y-1 text-sm tabular-nums">
-        <span class="inline-flex items-center gap-1.5" data-tip="{{ 'The cluster runs in Docker' if cs.docker else 'Docker is stopped. Start it before the cluster' }}"><span class="size-2 rounded-full {{ 'bg-emerald-500' if cs.docker else 'bg-rose-500' }}" aria-hidden="true"></span>Docker {{ "running" if cs.docker else "stopped" }}</span>
+        <span class="inline-flex items-center gap-1.5" data-tip="{{ 'The cluster runs in Docker' if cs.docker else 'Docker is stopped. Start it before the cluster' }}"><span class="size-2 rounded-full {{ 'bg-uoft-500' if cs.docker else 'bg-rose-500' }}" aria-hidden="true"></span>Docker {{ "running" if cs.docker else "stopped" }}</span>
         {# One sentence, separated by commas as everywhere in the lab. #}
         {% set facts = [] %}
         {% if cs.cpus is not none %}{% set facts = facts + [cs.cpus ~ " CPU threads", ((cs.memory_mb / 1024) | round(1)) ~ " GiB RAM"] %}{% endif %}

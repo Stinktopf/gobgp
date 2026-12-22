@@ -139,7 +139,7 @@ window.UI = {
 
   // A short message next to a Save button.
   flash(element, ok, text) {
-    element.className = ok ? "text-sm text-emerald-700 dark:text-emerald-400" : "error";
+    element.className = ok ? "text-sm text-uoft-700 dark:text-uoft-400" : "error";
     element.textContent = text;
     if (ok) setTimeout(() => { if (element.textContent === text) element.textContent = ""; }, 2000);
   },

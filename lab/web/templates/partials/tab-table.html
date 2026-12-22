@@ -7,7 +7,7 @@
 {% set charts = "?tab=charts&topology=" ~ topology %}
 {# Best and worst only where less is better: times and resources. The sizes of the tables and the path length just describe. #}
 {% set ranked = metric in ranked_metrics %}
-{% set best_badge = "rounded bg-emerald-100 px-1.5 py-0.5 font-medium text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300" %}
+{% set best_badge = "rounded bg-uoft-100 px-1.5 py-0.5 font-medium text-uoft-800 dark:bg-uoft-950 dark:text-uoft-300" %}
 {% set partial_badge = "rounded bg-rose-100 px-1.5 py-0.5 font-medium text-rose-900 dark:bg-rose-950 dark:text-rose-300" %}
 {% set worst_badge = "rounded bg-rose-100 px-1.5 py-0.5 font-medium text-rose-800 dark:bg-rose-950 dark:text-rose-300" %}
 <div id="overview" data-result="{{ result.name }}" class="space-y-4">
@@ -83,7 +83,7 @@
               <span class="text-xs text-slate-400">{{ "running" if running and running.startswith(topology ~ "/" ~ v.name ~ "/" ~ row.scenario ~ "#") else "pending" }}</span>
               {% elif metric == "checks" %}
               {% set c = cell.checks %}
-              {% if c %}<span class="rounded px-1.5 py-0.5 text-xs font-medium {{ 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300' if c.passed == c.runs else 'bg-rose-100 text-rose-800 dark:bg-rose-950 dark:text-rose-300' }}" data-tip="{{ c.passed }} of {{ c.runs }} runs passed every check">{{ c.passed }}/{{ c.runs }}</span>
+              {% if c %}<span class="rounded px-1.5 py-0.5 text-xs font-medium {{ 'bg-uoft-100 text-uoft-800 dark:bg-uoft-950 dark:text-uoft-300' if c.passed == c.runs else 'bg-rose-100 text-rose-800 dark:bg-rose-950 dark:text-rose-300' }}" data-tip="{{ c.passed }} of {{ c.runs }} runs passed every check">{{ c.passed }}/{{ c.runs }}</span>
               {% else %}<span class="text-slate-300 dark:text-slate-600" data-tip="No checks in this scenario">–</span>{% endif %}
               {% elif m %}
               {% set partial = metric in time_metrics and m.n < cell.runs %}

@@ -1344,7 +1344,8 @@ def expectation(example: dict) -> dict | None:
     return None  # no-convergence shows as oscillates
 
 
-def export(examples: list[dict], prefix: str = "sim", overwrite: bool = False, name: str | None = None) -> tuple[list[str], dict[str, list[str]]]:
+def export(examples: list[dict], prefix: str = "sim", overwrite: bool = False, name: str | None = None,
+           description: str | None = None) -> tuple[list[str], dict[str, list[str]]]:
     """Writes one example per family and deviation that the lab can play as
     a topology and scenario of the same name, the deviation as an expect
     step, of OBGP with refresh pruning where it shows there. Returns the names and, for
@@ -1374,8 +1375,8 @@ def export(examples: list[dict], prefix: str = "sim", overwrite: bool = False, n
             skipped[name] = ["exists already"]
             continue
         topologies.save(name, t["routers"], t["roles"], "obgp-sim")
-        s["description"] = (f"The simulator's smallest {finding['kind']} of {finding['mode']} in {inst.get('family')}, "
-                             f"seed {inst.get('seed')}: {finding.get('detail', '')}")
+        s["description"] = description or (f"The simulator's smallest {finding['kind']} of {finding['mode']} in {inst.get('family')}, "
+                                           f"seed {inst.get('seed')}: {finding.get('detail', '')}")
         scenarios.write(name, scenarios.parse(s))
         written.append(name)
     return written, skipped

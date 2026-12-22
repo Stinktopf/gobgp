@@ -369,6 +369,16 @@ def model_checks_delete(request: Request):
     return RedirectResponse(with_error(target, "Not deleted: " + " ".join(problems)) if problems else target, status_code=303)
 
 
+@router.post("/model-checks/{check_id}/lab")
+def model_to_lab(check_id: str, name: str):
+    """Makes the network of a configuration an experiment of the lab and opens it, to start it there."""
+    try:
+        made = tla.to_lab(check_id, name)
+    except (LookupError, ValueError) as e:
+        return RedirectResponse(with_error(f"/model-checks/{check_id}/config?name={name}", str(e)), status_code=303)
+    return RedirectResponse(f"/experiments/{made}", status_code=303)
+
+
 @router.post("/model-checks/{check_id}/{action}")
 def model_check_action(check_id: str, action: str, hours: str = Form(""), use: str = Form(""), confirm: str = Form("")):
     """Stop, resume, run again, delete, archive, unarchive or the Zenodo step of a model check."""
@@ -414,6 +424,21 @@ def case(request: Request, search_id: str, finding_id: int, error: str = ""):
                   shown=found["modes"], per_mode=found["case"]["per_mode"], label=simulation.modes_label(found["modes"]),
                   proof=found["case"]["proof"], examples=found["examples"], modes=simulation.MODES, left=left, right=right, error=error,
                   starred=starred, marks_on={"kind": "case", "name": f"{search_id}/{finding_id}"})
+
+
+def tools(search_id: str, case_id: int) -> dict | None:
+    """A case in every tool, as partials/tools.html draws it: its model check, a row per mode, its results in the lab.
+    None where the search or the case is gone."""
+    try:
+        found = simulation.case_of(simulation.search(search_id), case_id)
+    except LookupError:
+        return None
+    if found is None:
+        return None
+    lab = simulation.played(search_id, case_id, found["case"]["kind"])
+    model = _model(search_id, case_id, found)
+    return {"model": model, "ladder": _ladder(model, found, lab), "lab": lab, "case_href": f"/simulation/{search_id}/{case_id}",
+            "case_title": found["case"]["kind"]}
 
 
 def _ladder(model: dict, found: dict, lab: list[dict]) -> list[dict]:

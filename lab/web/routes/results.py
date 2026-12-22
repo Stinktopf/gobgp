@@ -22,6 +22,7 @@ from ... import (
     config,
     marks,
     simulate,
+    simulation,
 )
 from ... import problems as problems_module
 from ...problems import PROPERTIES, allowed_predicted, fails, twins_of, verdict
@@ -494,7 +495,9 @@ def result(request: Request, name: str, tab: str = "runs", metric: str = "",
         return render(request, "result-analysing.html", nav="results", result=dataset, progress=analysis.PROGRESS.get(str(dataset.path)))
     metrics = metrics_of(dataset)
     metric = metric if metric in metrics else next(iter(metrics))
-    return render(request, "result.html", nav="results", tab=tab, metric=metric, tabs=TABS, metrics=metrics,
+    from .simulation import tools  # a result made from a case of the simulator shows the case in every tool
+    case = simulation.from_lab(dataset.experiment.name) if tab == "runs" else None
+    return render(request, "result.html", nav="results", tab=tab, metric=metric, tabs=TABS, metrics=metrics, case_tools=tools(*case) if case else None,
                   error=error, marks_on={"kind": "result", "name": dataset.name}, **result_context(dataset, tab, topology, scenario, variant))
 
 

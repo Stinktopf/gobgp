@@ -909,6 +909,17 @@ def simulation_to_lab(search_id: str, finding: int) -> dict:
     return {"experiment": name, "runs": Experiment.load(config.path(name)).runs_total()}
 
 
+@controlled(lambda check_id, config_name: f"make the network of {config_name} of model check {check_id} an experiment")
+def model_to_lab(check_id: str, config_name: str) -> dict:
+    """Makes the network a configuration of a model check names an experiment of the lab, as Play in the lab on its page
+    does: the network a topology, its events a scenario, every mode a variant, 6 runs. The same network gives the same
+    experiment, kept as it is when it exists. start_experiment then runs it. The lab checks every run for its
+    properties: it does not know the specification's invariants, and real routers take an order TLC may not have shown."""
+    name = tla.to_lab(check_id, config_name)
+    tokens.record(f"made the network of {config_name} of model check {check_id} the experiment {name}")
+    return {"experiment": name, "runs": Experiment.load(config.path(name)).runs_total()}
+
+
 @controlled(lambda search_id, finding, hours=tla.HOURS: f"check finding {finding} of the simulator search {search_id} in every order")
 def simulation_to_model(search_id: str, finding: int, hours: float = tla.HOURS) -> dict:
     """Queues a model check of a finding's network in every order of messages, as Check in every order does: the

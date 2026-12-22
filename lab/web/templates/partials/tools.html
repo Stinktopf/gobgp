@@ -1,0 +1,21 @@
+{% from "macros.html" import state_badge %}
+{# A case in every tool, each at its own level: TLC over every order of the specification, the simulator over its
+   orders of GoBGP's code, the lab over its runs on real routers. model, ladder and lab as routes/simulation.py's tools
+   gives them, case_href the case's page where the table stands elsewhere. #}
+{% set c = model.checks[0] if model.checks else none %}
+<div id="tools" class="card mt-4 overflow-x-auto">
+  <p class="label px-4 pt-3">In every tool</p>
+  <table class="list">
+    <thead><tr><th>Mode</th><th data-tip="TLC, every order of messages of the specification">{% if c %}<a href="/model-checks/{{ c.id }}" class="hit hover:underline">Model</a>{% if c.state != "done" %} {{ state_badge(c.state) }}{% endif %}{% else %}Model{% endif %}</th><th data-tip="The simulator, its sampled orders of messages with GoBGP's code">{% if case_href %}<a href="{{ case_href }}" class="hit hover:underline">Simulator</a>{% else %}Simulator{% endif %}</th><th data-tip="Runs on real routers that showed the problem">{% if lab %}<a href="/results/{{ lab[0].name }}" class="hit hover:underline">Lab</a>{% if lab[0].state != "finished" %} <span class="muted">{{ lab[0].state }}</span>{% endif %}{% else %}Lab{% endif %}</th></tr></thead>
+    <tbody>
+    {% for r in ladder %}
+      <tr {% if r.tlc %}onclick="location.href = '/model-checks/{{ c.id }}/config?name={{ r.tlc.cfg }}'"{% else %}class="static"{% endif %}>
+        <td class="whitespace-nowrap">{% if r.tlc %}<a href="/model-checks/{{ c.id }}/config?name={{ r.tlc.cfg }}" class="font-mono">{{ r.mode }}</a>{% else %}<span class="font-mono">{{ r.mode }}</span>{% endif %}</td>
+        <td>{% if not r.tlc %}<span class="muted">–</span>{% elif r.tlc.current %}{{ state_badge("running") }}{% elif not r.tlc.result %}{% if c.state in ("running", "queued") %}{{ state_badge("queued") }}{% endif %}{% elif r.tlc.result.verdict == "ok" %}{{ state_badge("holds") }}{% elif r.tlc.result.verdict == "time" %}{{ state_badge("out of time") }}{% else %}{{ state_badge("violated") }} <span class="muted text-xs">{{ r.tlc.error }}</span>{% endif %}</td>
+        <td class="whitespace-nowrap">{% if r.sim %}<span class="text-rose-700 dark:text-rose-300">{% if r.sim.orders %}in {{ r.sim.shown }} of {{ r.sim.orders }} orders{% else %}seen{% endif %}</span>{% else %}<span class="muted">not seen</span>{% endif %}</td>
+        <td class="whitespace-nowrap">{% if r.lab %}<span class="{{ 'font-semibold text-rose-700 dark:text-rose-300' if r.lab.seen else 'muted' }}">in {{ r.lab.seen }} of {{ r.lab.runs }} runs</span>{% else %}<span class="muted">–</span>{% endif %}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  <p class="muted px-4 pb-3 text-xs text-pretty">The model checks every order of the specification, the simulator samples orders of GoBGP's code, the lab runs real routers, where a rare order may not show.</p>
+</div>

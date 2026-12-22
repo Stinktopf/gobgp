@@ -11,6 +11,7 @@
 <div class="mb-2 flex flex-wrap items-center gap-3">
   <h1 class="mr-auto min-w-0 text-2xl font-semibold tracking-tight">{{ headline }}</h1>
   {% if playable %}<a href="/model-checks/{{ check.id }}/play?name={{ config | urlencode }}" class="btn" data-tip="TLC's order of messages, played with GoBGP's decision code on the simulator's map">Play in the simulator</a>{% endif %}
+  {% if network %}<form method="post" action="/model-checks/{{ check.id }}/lab?name={{ config | urlencode }}"><button class="btn" data-tip="As an experiment on real routers, every mode, the lab's checks on every run">Play in the lab</button></form>{% endif %}
 </div>
 {% if why %}<p class="mb-2 max-w-3xl text-lg text-balance text-slate-600 dark:text-slate-400">{{ why }}</p>{% endif %}
 <p class="muted mb-6 text-sm" id="config-verdict"{% if live %} hx-get="/model-checks/{{ check.id }}/config?name={{ config | urlencode }}" hx-trigger="every 10s" hx-select="#config-verdict" hx-swap="outerHTML"{% endif %}>{% set facts = [] %}{% set _ = facts.append(label) %}{% if outcome is none %}{% set _ = facts.append(verdict) %}{% endif %}{% if result.states is not none %}{% set _ = facts.append("{:,}".format(result.states) ~ " states") %}{% endif %}{% if result.depth is not none %}{% set _ = facts.append("depth " ~ result.depth) %}{% endif %}{% if result.seconds is not none %}{% set _ = facts.append(result.seconds | duration) %}{% endif %}{{ facts | join(", ") }}.</p>

@@ -445,6 +445,12 @@ def test_a_case_shows_its_runs_in_the_lab_per_mode(client, lab_files, found, mon
     assert shown == {"bgp": (2, 0), "obgp-rp": (2, 2)}
     page = client.get(f"/simulation/{entry['id']}/2").text
     assert "Open in the lab" in page and "in 2 of 2 runs" in page and f"/results/{d.name}" in page
+    # The result knows its case by its experiment's name, and shows the same table, the simulator's column a way back.
+    from lab.web.routes.simulation import tools
+    assert simulation.from_lab(name) == (entry["id"], 2) and simulation.from_lab("lab-smoke") is None
+    table = tools(*simulation.from_lab(name))
+    assert table["case_href"] == f"/simulation/{entry['id']}/2" and {r["mode"] for r in table["ladder"]} >= {"obgp-rp"}
+    assert table["lab"][0]["name"] == d.name and tools(entry["id"], 99) is None
 
 
 def test_the_list_of_searches_reads_a_file_again_only_once_it_changed(lab_files, found, monkeypatch):

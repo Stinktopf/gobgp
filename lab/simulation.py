@@ -7,6 +7,7 @@ import contextlib
 import fcntl
 import json
 import os
+import re
 import shutil
 import signal
 import threading
@@ -640,6 +641,13 @@ def lab_name(search_id: str, case_id: int) -> str:
         n, d = divmod(n, 36)
         digits = "0123456789abcdefghijklmnopqrstuvwxyz"[d] + digits
     return f"sim-{digits}-{case_id}"
+
+
+def from_lab(name: str) -> tuple[str, int] | None:
+    """The search and case an experiment of the lab was made from, by the name lab_name gave it, else None."""
+    if not (m := re.fullmatch(r"sim-([0-9a-z]+)-(\d+)", name or "")):
+        return None
+    return str(int(m[1], 36)), int(m[2])
 
 
 def to_lab(search_id: str, case_id: int) -> str:

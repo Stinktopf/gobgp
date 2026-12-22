@@ -1055,6 +1055,39 @@ def readable(cfg: str) -> str:
 PROGRESS = re.compile(r"([\d,]+) distinct states found.*?([\d,]+) states left on queue")
 
 
+def lab_name(check_id: str, net: str) -> str:
+    """The name a network of a check gets in the lab, from the whole check id, short enough for a name."""
+    n, digits = int(check_id), ""
+    while n:
+        n, d = divmod(n, 36)
+        digits = "0123456789abcdefghijklmnopqrstuvwxyz"[d] + digits
+    return f"tla-{digits}-{net}"[:63]
+
+
+def to_lab(check_id: str, cfg: str) -> str:
+    """Makes the network a configuration names an experiment of the lab: the network a topology, its events a
+    scenario, every mode of the lab a variant, so that real routers run what the model checked. The lab checks every
+    run for its properties, the model's invariants it does not know. Returns the experiment's name, the same for the
+    same network. An experiment made before stays as it is, with any change made to it since."""
+    text = file_text(check_id, cfg)
+    if not (m := NETWORK.search(text)):
+        raise ValueError("Its configuration names no network (\\* network:).")
+    inst = {k: v for k, v in json.loads(file_text(check_id, f"networks/{m[1]}.json")).items() if k not in ("names", "numbers")}
+    name = lab_name(check_id, m[1])
+    if config.path(name).exists():
+        return name
+    example = {"instance": {"family": "model", **inst}, "finding": {"mode": mode_of(check_id, cfg) or "obgp-rp", "kind": "model"}}
+    written, skipped = simulate.export([example], name=name, overwrite=True,
+                                       description=f"The network {m[1]} of model check {check_id}, as TLC checked it")
+    if not written:
+        raise ValueError("; ".join(r for reasons in skipped.values() for r in reasons) or "The lab cannot play this network.")
+    config.save(config.Experiment.model_validate({
+        "name": name, "runs": 6, "topologies": [name], "scenarios": [name],
+        "description": f"The network {m[1]} of model check {check_id}, played on real routers: /model-checks/{check_id}/config?name={cfg}",
+        "variants": [{"name": v, "mode": v.removesuffix("-pn"), **({"per_neighbor": True} if v.endswith("-pn") else {})} for v in simulation.MODES]}))
+    return name
+
+
 def mode_of(check_id: str, cfg: str) -> str:
     """The mode a configuration checks: its line \\* mode:, else from a name as gen.sh gives it,
     topology-pruning-tables, where pruning is none, soft, hard or refresh and tables one or pn. Empty if neither."""

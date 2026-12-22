@@ -423,5 +423,13 @@ def test_a_counterexample_plays_on_the_simulators_map(client, lab_files, monkeyp
     assert seq["names"] == ["1", "2", "3"] and [x["label"] for x in seq["steps"]] == ["1", "2→1"]
     assert seq["end"] == "ReachAtRest is false here"
     assert "data-seq=" in client.get(f"/model-checks/{check_id}/config?name={cfg}").text
+    # The network goes to the lab as an experiment of every mode, its events a scenario, the same one when asked again.
+    answer = client.post(f"/model-checks/{check_id}/lab?name={cfg}", follow_redirects=False)
+    made = tla.lab_name(check_id, "line")
+    assert answer.status_code == 303 and answer.headers["location"] == f"/experiments/{made}"
+    from lab import config as lab_config
+    experiment = lab_config.Experiment.load(lab_config.path(made))
+    assert experiment.topologies == [made] and "obgp-rp" in [v.name for v in experiment.variants] and f"/model-checks/{check_id}/config" in experiment.description
+    assert tla.to_lab(check_id, cfg) == made and "Play in the lab" in client.get(f"/model-checks/{check_id}/config?name={cfg}").text
     # Without a line \* deliveries: the diagram takes the variable that holds queues of messages.
     assert tla._deliveries("", TRACE.replace("/\\ inbox", "/\\ rib = << <<<<>>>> >>\n/\\ inbox", 1)) == "inbox" and tla._deliveries("\\* deliveries: q\n", TRACE) == "q"

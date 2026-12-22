@@ -11,8 +11,9 @@
 {% block content %}
 {% if check.archived and not zenodo %}{% set upload_action, upload_name, upload_warning = "/model-checks/" ~ check.id ~ "/zenodo", "The model check", "Its specification and configurations become public on Zenodo." %}{% include "partials/zenodo-upload.html" %}{% endif %}
 {% set c = check %}
-<p class="mb-2 text-sm"><a href="/model-checks" class="muted hover:underline">← Model checks</a></p>
+<p class="mb-2 text-sm"><a href="/model-checks" class="hit muted hover:text-slate-900 dark:hover:text-white">← Model checks</a></p>
 {% call list_header(check.spec ~ ".tla", "#configs") %}
+  <button type="button" class="btn btn-icon" data-groups-all data-tip="Collapse all" aria-label="Collapse all">{{ icon("chevron-down", "group-chevron") }}</button>
   {% if check.state in ("running", "queued") %}
   {% include "partials/check-progress.html" %}
   <form method="post" action="/model-checks/{{ check.id }}/stop"><button class="btn btn-danger" data-confirm="{{ 'Cancel' if check.state == 'queued' else 'Stop' }} the model check?" data-confirm-text="The verdicts it has stay. Resume goes on with the rest.">{{ icon("close") }}{{ "Cancel" if check.state == "queued" else "Stop" }}</button></form>

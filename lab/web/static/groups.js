@@ -103,7 +103,7 @@
   });
 
   // Moving
-  const count = (g) => { g.querySelector("[data-group-count]").textContent = items(g).length; };
+  const count = (g) => { const c = g.querySelector("[data-group-count]"); if (c) c.textContent = items(g).length; };
   const place = (g, item) => {
     const next = items(g).find((i) => i !== item && i.dataset.item > item.dataset.item);
     holder(g).insertBefore(item, next || null);

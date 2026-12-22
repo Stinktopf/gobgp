@@ -3,7 +3,7 @@
 {% block title %}{{ label }} in the simulator – OBGP Lab{% endblock %}
 {% block head %}<script src="{{ static('sim-map.js') }}" defer></script><script src="{{ static('simulation.js') }}" defer></script><script src="{{ static('seq.js') }}" defer></script>{% endblock %}
 {% block content %}
-<p class="mb-2 text-sm"><a href="/model-checks/{{ check.id }}/config?name={{ config | urlencode }}" class="muted hover:underline">← {{ label }}</a></p>
+<p class="mb-2 text-sm"><a href="/model-checks/{{ check.id }}/config?name={{ config | urlencode }}" class="hit muted hover:text-slate-900 dark:hover:text-white">← {{ label }}</a></p>
 <h1 class="mb-2 text-2xl font-semibold tracking-tight">The counterexample in GoBGP's code</h1>
 <p data-why class="mb-6 max-w-3xl text-lg text-balance text-slate-600 dark:text-slate-400">&nbsp;</p>
 <div id="sim" data-trace="/model-checks/{{ check.id }}/play/trace?name={{ config | urlencode }}" data-modes="{}" data-proof="">
@@ -24,7 +24,7 @@
       <div data-timeline tabindex="0" role="slider" aria-label="Every step, the problem in rose" aria-valuemin="0" class="basis-full"></div>
       <div class="flex gap-1">
         <button type="button" data-act="prev" class="btn btn-icon" aria-label="One step back" data-tip="One step back"><span class="rotate-90">{{ icon("chevron-down") }}</span></button>
-        <button type="button" data-act="play" class="btn btn-primary w-24" data-tip="Play step by step">{{ icon("play") }}<span>Play</span></button>
+        <button type="button" data-act="play" class="btn btn-primary w-24">{{ icon("play") }}<span>Play</span></button>
         <button type="button" data-act="next" class="btn btn-icon" aria-label="One step on" data-tip="One step on"><span class="-rotate-90">{{ icon("chevron-down") }}</span></button>
         <button type="button" data-act="loop" class="btn btn-icon" aria-pressed="false" data-tip="Play in a loop" aria-label="Play in a loop">{{ icon("repeat") }}</button>
       </div>

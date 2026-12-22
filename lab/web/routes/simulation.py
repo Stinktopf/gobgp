@@ -17,21 +17,37 @@ router = APIRouter()
 
 @router.get("/simulation", response_class=HTMLResponse)
 def area(request: Request, search: str = "", error: str = "", tab: str = ""):
+    """The searches of the simulator, newest first, starred above."""
     if tab == "checks":  # where the model checks were before they got a page of their own
         return RedirectResponse("/model-checks", status_code=301)
+    if search:  # where a search was before it got a page of its own
+        return RedirectResponse(f"/simulation/{search}", status_code=301)
     marked = marks.starred("search")
     every = sorted(({**s, "left_s": simulation.left_s(s), "starred": s["id"] in marked} for s in simulation.searches()),
                    key=lambda s: not s["starred"])  # starred first, each part newest first
-    shown = search or simulation.latest() or next((s["id"] for s in every), "")
+    return render(request, "simulation.html", nav="simulation", searches=every, error=error, search_notes=marks.counts("search"),
+                  remote=[line for line in archive.items_index("search") if line["name"] not in {s["id"] for s in every}])
+
+
+def _search_title(entry: dict) -> str:
+    """A search as its page and the way back to it name it."""
+    return f"Up to {entry['routers']} routers" + (f", {entry['family']}" if entry.get("family") else "")
+
+
+_PART = {"less-preferred": "other", "more-preferred": "other", "longer-paths": "other", "shorter-paths": "other", "repeat-update": "way"}
+
+
+@router.get("/simulation/{search_id}", response_class=HTMLResponse)
+def search_page(request: Request, search_id: str, error: str = ""):
+    """One search: its problems by kind, how many cases each mode has, at rest and on the way to rest."""
     try:
-        current = simulation.search(shown) if shown else None
-        if current:
-            current["left_s"] = simulation.left_s(current)
+        current = simulation.search(search_id)
     except LookupError:
-        raise HTTPException(404, f"No search {shown}.") from None
-    groups = []
-    starred = simulation.stars(current["id"]) if current else set()
-    found = [{**p, "label": simulation.modes_label(p["modes"]), "starred": p["id"] in starred} for p in (simulation.problems(current) if current else [])]
+        raise HTTPException(404, f"No search {search_id}.") from None
+    current["left_s"] = simulation.left_s(current)
+    current["starred"] = search_id in marks.starred("search")
+    groups, starred = [], simulation.stars(search_id)
+    found = [{**p, "label": simulation.modes_label(p["modes"]), "starred": p["id"] in starred} for p in simulation.problems(current)]
     if marked := [p for p in found if p["starred"]]:  # first, out of their own groups
         groups.append({"kind": "starred", "problems": marked})
     for p in found:
@@ -40,19 +56,17 @@ def area(request: Request, search: str = "", error: str = "", tab: str = ""):
         if not groups or groups[-1]["kind"] != p["kind"]:
             groups.append({"kind": p["kind"], "problems": []})
         groups[-1]["problems"].append(p)
-    part = lambda kind: "way" if kind.startswith("transient-") or kind == "repeat-update" else "other" if kind in ("less-preferred", "more-preferred", "longer-paths", "shorter-paths") else "rest"
     per_mode = {}  # cases per mode: at rest, on the way to rest, or other routes than BGP's
     for p in found:
+        part = "way" if p["kind"].startswith("transient-") else _PART.get(p["kind"], "rest")
         for m in p["modes"]:
-            per_mode.setdefault(m, {"rest": 0, "way": 0, "other": 0})[part(p["kind"])] += len(p["examples"])
+            per_mode.setdefault(m, {"rest": 0, "way": 0, "other": 0})[part] += len(p["examples"])
     rank = {m: i for i, m in enumerate(simulation.MODES)}
     bars = [{"label": m, "total": sum(n.values()), "parts": [{"key": k, "n": n[k]} for k in ("rest", "way", "other")]}
             for m, n in sorted(per_mode.items(), key=lambda kv: (rank.get(kv[0], len(rank)), kv[0]))]
-    return render(request, "simulation.html", nav="simulation", searches=every, current=current, groups=groups, error=error, bars=bars,
-                  search_notes=marks.counts("search"), case_notes=marks.counts("case"),
-                  marks_on={"kind": "search", "name": current["id"]} if current else None,
-                  remote=[line for line in archive.items_index("search") if line["name"] not in {s["id"] for s in every}],
-                  **(_archive_context("search", current["id"]) if current else {}))
+    return render(request, "simulation-search.html", nav="simulation", current=current, title=_search_title(current), groups=groups, error=error, bars=bars,
+                  problems=len(found), cases=sum(len(p["examples"]) for p in found), case_notes=marks.counts("case"),
+                  marks_on={"kind": "search", "name": search_id}, **_archive_context("search", search_id))
 
 
 def _archive_context(kind: str, item_id: str) -> dict:
@@ -80,7 +94,7 @@ def start():
         search_id = simulation.start(by="web interface")
     except ValueError as e:
         return RedirectResponse(with_error("/simulation", str(e)), status_code=303)
-    return RedirectResponse(f"/simulation?search={search_id}", status_code=303)
+    return RedirectResponse(f"/simulation/{search_id}", status_code=303)
 
 
 @router.post("/simulation/{search_id}/stop")
@@ -88,7 +102,7 @@ def stop(search_id: str):
     try:
         simulation.stop(search_id)
     except (LookupError, ValueError) as e:
-        return RedirectResponse(with_error(f"/simulation?search={search_id}", str(e)), status_code=303)
+        return RedirectResponse(with_error(f"/simulation/{search_id}", str(e)), status_code=303)
     return RedirectResponse("/simulation", status_code=303)  # a stopped search is gone
 
 
@@ -125,7 +139,7 @@ async def search_fetch(name: str):
         await run_in_threadpool(archive.fetch_item, line)
     except ValueError as e:
         return RedirectResponse(with_error("/simulation", str(e)), status_code=303)
-    return RedirectResponse(f"/simulation?search={name}", status_code=303)
+    return RedirectResponse(f"/simulation/{name}", status_code=303)
 
 
 @router.post("/simulation/{search_id}/archive")
@@ -136,8 +150,8 @@ async def search_archive(request: Request, search_id: str, use: str = Form(""), 
     try:
         await run_in_threadpool(_archive_action, "search", search_id, action, use, confirm)
     except (LookupError, ValueError) as e:
-        return RedirectResponse(with_error(f"/simulation?search={search_id}", str(e)), status_code=303)
-    return RedirectResponse(f"/simulation?search={search_id}", status_code=303)
+        return RedirectResponse(with_error(f"/simulation/{search_id}", str(e)), status_code=303)
+    return RedirectResponse(f"/simulation/{search_id}", status_code=303)
 
 
 @router.post("/simulation/{search_id}/delete")
@@ -145,7 +159,7 @@ def delete(search_id: str):
     try:
         simulation.delete(search_id)
     except (LookupError, ValueError) as e:
-        return RedirectResponse(with_error(f"/simulation?search={search_id}", str(e)), status_code=303)
+        return RedirectResponse(with_error(f"/simulation/{search_id}", str(e)), status_code=303)
     return RedirectResponse("/simulation", status_code=303)
 
 
@@ -245,8 +259,8 @@ def _why(outcome: str | None, result: dict, expect: str | None, states: int) -> 
     if outcome == "time":
         return "TLC ran out of time before it searched every order."
     if outcome in ("expected", "unexpected") and states:
-        how = "that never meets it" if "emporal" in (result.get("error") or "") else "that breaks it"
-        return f"TLC found {states} {'state' if states == 1 else 'states'} {how}{', as expected' if outcome == 'expected' else ''}."
+        how = "goes on without end and never meets it" if "emporal" in (result.get("error") or "") else "breaks it"
+        return f"A behavior of {states} {'state' if states == 1 else 'states'} {how}{', as expected' if outcome == 'expected' else ''}."
     return ""
 
 
@@ -396,7 +410,7 @@ def case(request: Request, search_id: str, finding_id: int, error: str = ""):
     lab = simulation.played(search_id, finding_id, found["case"]["kind"])
     starred = finding_id in simulation.stars(search_id)
     model = _model(search_id, finding_id, found)
-    return render(request, "simulation-case.html", model=model, ladder=_ladder(model, found, lab), nav="simulation", search_id=search_id, finding_id=finding_id, example=example, lab=lab,
+    return render(request, "simulation-case.html", model=model, ladder=_ladder(model, found, lab), nav="simulation", search_id=search_id, search_title=_search_title(entry), finding_id=finding_id, example=example, lab=lab,
                   shown=found["modes"], per_mode=found["case"]["per_mode"], label=simulation.modes_label(found["modes"]),
                   proof=found["case"]["proof"], examples=found["examples"], modes=simulation.MODES, left=left, right=right, error=error,
                   starred=starred, marks_on={"kind": "case", "name": f"{search_id}/{finding_id}"})

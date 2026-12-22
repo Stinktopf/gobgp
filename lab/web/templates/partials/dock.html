@@ -67,7 +67,7 @@
     {% elif searching %}
     {# A search of the simulator: no cluster needed. #}
     <span class="size-2 shrink-0 animate-pulse rounded-full bg-sky-500" role="img" aria-label="Running"></span>
-    <a href="/simulation?search={{ searching.id }}" class="min-w-0 truncate font-medium hover:underline">Simulator search</a>
+    <a href="/simulation/{{ searching.id }}" class="min-w-0 truncate font-medium hover:underline">Simulator search</a>
     <span class="muted hidden shrink-0 tabular-nums sm:inline">{{ ((searching.progress or 0) * 100) | round | int }} %</span>
     <div class="hidden h-1.5 w-32 shrink-0 overflow-hidden rounded-full bg-slate-200 md:block dark:bg-slate-800">
       <div class="h-full rounded-full bg-uoft-700 dark:bg-uoft-400" style="width: {{ (searching.progress or 0) * 100 }}%"></div>
@@ -139,16 +139,16 @@
           <form method="post" action="/queue/pause"><button class="dock-menu-item" data-tip="{{ 'The model check stops now and stays first. Its configuration runs again from the start on resume' if checking and not active else 'It ends its phase and stays first. Nothing new starts' }}" data-tip-align="end">{{ icon("pause") }}Pause the queue</button></form>
           {% endif %}
           {% if checking and not active and not searching %}
-          <form method="post" action="/queue/cancel?name=tla%3A{{ checking.id }}"><button class="dock-menu-item text-rose-700 dark:text-rose-300" aria-label="Cancel" data-confirm="Stop the model check?" data-confirm-text="The verdicts it has stay.">{{ icon("close") }}Cancel the running one</button></form>
+          <form method="post" action="/queue/cancel?name=tla%3A{{ checking.id }}"><button class="dock-menu-item text-rose-700 dark:text-rose-300" data-confirm="Stop the model check?" data-confirm-text="The verdicts it has stay.">{{ icon("close") }}Stop the running one</button></form>
           {% endif %}
           {% if searching and not active %}
-          <form method="post" action="/simulation/{{ searching.id }}/stop"><button class="dock-menu-item text-rose-700 dark:text-rose-300" aria-label="Cancel" data-confirm="Cancel the simulator search?" data-confirm-text="Its progress is lost.">{{ icon("close") }}Cancel the running one</button></form>
+          <form method="post" action="/simulation/{{ searching.id }}/stop"><button class="dock-menu-item text-rose-700 dark:text-rose-300" data-confirm="Stop this search?" data-confirm-text="What it found so far is lost.">{{ icon("close") }}Stop the running one</button></form>
           {% endif %}
           {% if active %}
-          <form method="post" action="/results/{{ active.name }}/stop"><button class="dock-menu-item text-rose-700 dark:text-rose-300" aria-label="Cancel" data-confirm="Cancel {{ active.name }}?" data-confirm-text="Its runs are kept.">{{ icon("close") }}Cancel the running one</button></form>
+          <form method="post" action="/results/{{ active.name }}/stop"><button class="dock-menu-item text-rose-700 dark:text-rose-300" data-confirm="Stop {{ active.name }}?" data-confirm-text="Its runs are kept.">{{ icon("close") }}Stop the running one</button></form>
           {% endif %}
           {% if queue %}
-          <form method="post" action="/queue/stop"><button class="dock-menu-item text-rose-700 dark:text-rose-300" aria-label="Cancel all" data-confirm="Cancel all?" data-confirm-text="Runs are kept.">{{ icon("close") }}Cancel all</button></form>
+          <form method="post" action="/queue/stop"><button class="dock-menu-item text-rose-700 dark:text-rose-300" data-confirm="Cancel all?" data-confirm-text="Runs are kept.">{{ icon("close") }}Cancel all</button></form>
           {% endif %}
         </div>
       </details>
@@ -170,7 +170,7 @@
     <section class="dock-job">
       <div class="dock-job-head">
         <span class="-ml-1 flex w-5 shrink-0 justify-center"><span class="size-1.5 rounded-full bg-sky-500"></span></span>
-        <a href="/simulation?search={{ searching.id }}" class="min-w-0 flex-1 truncate font-medium hover:underline">Simulator search, up to {{ searching.routers }} routers</a>
+        <a href="/simulation/{{ searching.id }}" class="min-w-0 flex-1 truncate font-medium hover:underline">Simulator search, up to {{ searching.routers }} routers</a>
         <span class="muted text-xs">running</span>
       </div>
     </section>
@@ -179,7 +179,7 @@
       <div class="dock-job-head">
         <span class="-ml-1 flex w-5 shrink-0 justify-center"><span class="size-1.5 rounded-full bg-sky-500"></span></span>
         <a href="/model-checks/{{ checking.id }}" class="min-w-0 flex-1 truncate font-medium hover:underline">Model check of {{ checking.spec }}.tla, {{ checking.done }} of {{ checking.total }} configurations</a>
-        <form method="post" action="/queue/cancel?name=tla%3A{{ checking.id }}"><button class="btn btn-icon btn-quiet-danger" data-tip="Cancel" data-tip-align="end" aria-label="Cancel" data-confirm="Stop the model check?" data-confirm-text="The verdicts it has stay.">{{ icon("close") }}</button></form>
+        <form method="post" action="/queue/cancel?name=tla%3A{{ checking.id }}"><button class="btn btn-icon btn-quiet-danger" data-tip="Stop" data-tip-align="end" aria-label="Stop" data-confirm="Stop the model check?" data-confirm-text="The verdicts it has stay.">{{ icon("close") }}</button></form>
       </div>
     </section>
     {% endif %}
@@ -197,7 +197,7 @@
         </div>
       </li>
           {% elif d.search %}
-          <a href="/simulation?search={{ d.search }}" class="min-w-0 flex-1 truncate font-medium hover:underline">Simulator search</a>
+          <a href="/simulation/{{ d.search }}" class="min-w-0 flex-1 truncate font-medium hover:underline">Simulator search</a>
           {{ run_next(d, loop.first) }}
           <form method="post" action="/simulation/{{ d.search }}/stop"><button class="btn btn-icon btn-quiet-danger" data-tip="Cancel" data-tip-align="end" aria-label="Cancel" data-confirm="Cancel the simulator search?" data-confirm-text="It leaves the queue.">{{ icon("close") }}</button></form>
         </div>

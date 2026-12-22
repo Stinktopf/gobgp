@@ -148,8 +148,10 @@ def test_a_replay_is_played_once_and_then_kept(lab_files, found, monkeypatch):
 
 def test_the_area_lists_searches_findings_and_opens_a_case(client, lab_files, found):
     entry = simulation.run(4)
-    page = client.get("/simulation").text
-    assert ">New search</button>" in page and "Routers lose a prefix that BGP reaches" in page
+    assert ">New search</button>" in client.get("/simulation").text
+    assert client.get(f"/simulation?search={entry['id']}", follow_redirects=False).headers["location"] == f"/simulation/{entry['id']}"
+    page = client.get(f"/simulation/{entry['id']}").text
+    assert "Routers lose a prefix that BGP reaches" in page and "2 problems in 3 cases" in page
     # One bar per mode at the top: its cases at rest and on the way to rest.
     assert 'data-tip="2 at rest"' in page and 'data-tip="1 on the way to rest"' in page
     # The two networks of the same problem are one row that opens the smaller, which offers the other.
@@ -158,13 +160,13 @@ def test_the_area_lists_searches_findings_and_opens_a_case(client, lab_files, fo
     assert "no route at rest" in case and "Router 3" in case and '<select data-mode' in case and "37 of 200" in case
     assert '<option value="1" >Network 2 of 2' in case
     assert client.get(f"/simulation/{entry['id']}/9").status_code == 404
-    assert client.get("/simulation?search=123").status_code == 404
+    assert client.get("/simulation/123").status_code == 404
 
 
 def test_a_search_is_queued_stopped_and_deleted_from_the_web_interface(client, lab_files):
     answer = client.post("/simulation/searches", follow_redirects=False)
-    assert answer.status_code == 303 and "/simulation?search=" in answer.headers["location"]
-    search_id = answer.headers["location"].split("=")[1]
+    assert answer.status_code == 303 and answer.headers["location"].startswith("/simulation/")
+    search_id = answer.headers["location"].rsplit("/", 1)[1]
     assert simulation.search(search_id)["state"] == "queued"
     assert client.post(f"/simulation/{search_id}/stop", follow_redirects=False).headers["location"] == "/simulation"
     assert simulation.searches() == []  # a stopped search is gone: it keeps nothing before it ends
@@ -457,7 +459,7 @@ def test_the_dock_shows_a_search_as_a_search_and_needs_no_cluster(client, lab_fi
     search_id = simulation.start()
     monkeypatch.setattr("lab.web.context.cluster.manually_stopped", lambda: True)
     dock = client.get("/partials/dock").text
-    assert "Simulator search" in dock and f"/simulation?search={search_id}" in dock
+    assert "Simulator search" in dock and f"/simulation/{search_id}" in dock
     assert "sim:" + search_id not in dock.replace(f'data-name="sim:{search_id}"', "").replace(f'data-job="sim:{search_id}"', "")
     assert "Cluster switched off" not in dock  # no result waits for it
     simulation._update(search_id, state="running", progress=0.5, began="2026-01-01T00:00:00+00:00", pid=os.getpid(), born=host.process_start(os.getpid()))
@@ -509,11 +511,11 @@ def test_a_starred_case_comes_first_for_everyone_until_its_search_is_deleted(cli
     answer = client.post("/marks/case/star", data={"name": f"{entry['id']}/2", "on": "true", "back": url}, follow_redirects=False)
     assert answer.status_code == 303 and answer.headers["location"] == url
     assert simulation.stars(entry["id"]) == {2}
-    page = client.get("/simulation").text
+    page = client.get(f"/simulation/{entry['id']}").text
     assert page.index('data-group="starred"') < page.index(f'href="{url}"') and "Remove the star" in page
     assert 'aria-pressed="true"' in client.get(url).text
     client.post("/marks/case/star", data={"name": f"{entry['id']}/2", "on": "false", "back": url})
-    assert simulation.stars(entry["id"]) == set() and 'data-group="starred"' not in client.get("/simulation").text
+    assert simulation.stars(entry["id"]) == set() and 'data-group="starred"' not in client.get(f"/simulation/{entry['id']}").text
     simulation.star(entry["id"], 2, True)
     simulation.delete(entry["id"])
     assert simulation.stars(entry["id"]) == set()

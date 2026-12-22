@@ -12,9 +12,9 @@
   </nav>
   <a href="/experiments/new?benchmark=1" class="btn btn-primary" data-tip="Is a commit faster than another, in every mode: one result">{{ icon("add") }}New benchmark</a>
 {% endcall %}
-<div class="card overflow-x-auto">
-  <table class="list" id="benchmarks">
-    <thead><tr><th>Result</th><th class="hidden sm:table-cell">Kind</th><th>Verdict</th><th class="num hidden sm:table-cell">Created</th><th></th></tr></thead>
+<div class="card overflow-x-auto lg:overflow-visible">
+  <table class="list list-sticky" id="benchmarks">
+    <thead><tr><th>Result</th><th class="hidden sm:table-cell">Kind</th><th>Verdict</th><th class="num hidden sm:table-cell">Started</th><th></th></tr></thead>
     <tbody>
     {% for i in items %}{% set d = i.dataset %}
       <tr onclick="location.href = '/benchmark/{{ d.name }}'" data-search="{{ i.title }} {{ d.name }} {{ d.experiment.description }}">
@@ -28,9 +28,9 @@
         <td class="sm:min-w-56">
           {% if i.verdicts %}
           {# One count per verdict, not a mark per mode: it stays short however many modes a benchmark has. #}
-          <span class="text-xs sm:text-sm">{% for v, modes in i.verdict_counts %}<span class="whitespace-nowrap {{ bc.TEXT[bc.tone(v)] }}" data-tip="{{ modes | join(', ') }}">{{ modes | length }} {{ v }}</span>{{ ", " if not loop.last }}{% endfor %}</span>
-          {% elif i.kind == "benchmark" %}<span class="muted text-xs max-sm:hidden">{{ "to analyse" if d.status.get("state") == "finished" else "verdict when its runs are in" }}</span>
-          {% else %}<span class="muted text-xs max-sm:hidden">{{ d.experiment.variants | length }} variants</span>{% endif %}
+          <span>{% for v, modes in i.verdict_counts %}<span class="whitespace-nowrap {{ bc.TEXT[bc.tone(v)] }}" data-tip="{{ modes | join(', ') }}">{{ modes | length }} {{ v }}</span>{{ ", " if not loop.last }}{% endfor %}</span>
+          {% elif i.kind == "benchmark" %}<span class="muted max-sm:hidden">{{ "to analyse" if d.status.get("state") == "finished" else "verdict when its runs are in" }}</span>
+          {% else %}<span class="muted max-sm:hidden">{{ d.experiment.variants | length }} variants</span>{% endif %}
         </td>
         <td class="num muted hidden whitespace-nowrap sm:table-cell">{{ d.meta.get("created", "") | created }}</td>
         <td class="w-0 pr-5 text-right">{{ result_state(d, verdicts[d.name], d.name in analysing) }}</td>

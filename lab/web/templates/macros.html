@@ -12,7 +12,8 @@
   "faster": "bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300",
   "slower": "bg-rose-100 text-rose-800 dark:bg-rose-950 dark:text-rose-300",
   "behaves differently": "bg-rose-100 text-rose-800 dark:bg-rose-950 dark:text-rose-300",
-  "faster, worse elsewhere": "bg-rose-100 text-rose-800 dark:bg-rose-950 dark:text-rose-300",  "holds": "bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300",
+  "faster, worse elsewhere": "bg-rose-100 text-rose-800 dark:bg-rose-950 dark:text-rose-300",
+  "holds": "bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300",
   "violated as expected": "bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300",
   "unexpected": "bg-rose-100 text-rose-800 dark:bg-rose-950 dark:text-rose-300",
   "violated": "bg-rose-100 text-rose-800 dark:bg-rose-950 dark:text-rose-300",
@@ -97,8 +98,6 @@
 </div>
 {%- endmacro %}
 
-{# Delete, asked first in the dialog of the page; disabled with the reason
-   while something uses it or it cannot be deleted now. #}
 {# The state of a result in a list: its phase while it runs, then its verdict once known. #}
 {% macro result_state(dataset, verdict, analysing, answering=none) -%}
 {% set state = dataset.status.get("state") or "stopped" %}
@@ -111,6 +110,8 @@
 {%- else %}<span data-tip="Its metrics wait for a new version of them, computed once it is opened" data-tip-align="end">{{ state_badge("to analyse") }}</span>{% endif %}
 {%- endmacro %}
 
+{# Delete, asked first in the dialog of the page; disabled with the reason
+   while something uses it or it cannot be deleted now. #}
 {% macro delete_button(action, name, used=[], reason="", text="Results keep their copy.") -%}
 {% if used or reason %}
 <span data-tip="{{ reason or 'Used by ' ~ used | join(', ') }}" data-tip-align="end">{{ icon_button("delete", "Delete", disabled=true, class="btn-danger") }}</span>
@@ -145,7 +146,7 @@
 {# The heading of a group in a main view: folds it, counts its items. #}
 {# A group of fixed items shows a title of its own and cannot be renamed. #}
 {% macro group_toggle(name, count, title=none) -%}
-<button type="button" class="group-toggle" aria-expanded="true" data-group-toggle>{{ icon("chevron-down", "group-chevron") }}{% if title %}<span>{{ title }}</span>{% else %}<span data-group-name data-tip="Click to fold, double-click to rename">{{ name }}</span>{% endif %}<span class="group-count" data-group-count>{{ count }}</span></button>
+<button type="button" class="group-toggle" aria-expanded="true" data-group-toggle>{{ icon("chevron-down", "group-chevron") }}{% if title %}<span>{{ title }}</span>{% else %}<span data-group-name data-tip="Click to fold, double-click to rename">{{ name }}</span>{% endif %}{% if count is not none %}<span class="group-count" data-group-count>{{ count }}</span>{% endif %}</button>
 {%- endmacro %}
 
 {# A group of a table: its heading row, then the rows of its items. #}

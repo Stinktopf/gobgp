@@ -47,10 +47,10 @@
       <span class="font-medium">Primary comparison:</span> {{ metrics[metric][0] }} of {% if pc.variants | length == 1 %}<span class="font-mono">{{ pc.variants[0] }}</span>{% else %}{{ pc.variants | length }} variants{% endif %} against <span class="font-mono">{{ pc.baseline }}</span>.
       {{ pc.significant }} of {{ pc.tested }} cells significant at 5 % after Holm per variant</p>
     {% endif %}
-    <div class="overflow-x-auto">
+    <div class="max-h-[75vh] overflow-auto">
       <table class="sticky-first w-full text-sm">
-        <thead class="border-b border-slate-100 dark:border-white/5">
-          <tr class="text-left [&>th]:px-4 [&>th]:py-2.5 [&>th]:font-medium [&>th]:text-slate-500 dark:[&>th]:text-slate-400">
+        <thead class="sticky top-0 z-[2] border-b border-slate-100 bg-white dark:border-white/5 dark:bg-slate-900">
+          <tr class="text-left [&>th]:px-4 [&>th]:py-2.5 [&>th]:text-xs [&>th]:font-medium [&>th]:text-slate-500 dark:[&>th]:text-slate-400">
             <th>Scenario</th>
             {% for v in experiment.variants %}<th class="text-right font-mono whitespace-nowrap" data-variant="{{ v.name }}">{{ v.name }}{% if v.name == baseline %}<span class="block font-sans text-xs font-normal text-slate-400">baseline</span>{% endif %}</th>{% endfor %}
           </tr>
@@ -144,11 +144,11 @@
   <section class="card overflow-hidden">
     <div class="border-b border-slate-100 px-4 py-2 text-sm font-medium dark:border-white/5">Failed checks</div>
     {% if failed %}
-    <div class="overflow-x-auto">
+    <div class="max-h-[75vh] overflow-auto">
       <table class="w-full text-sm">
-        <thead class="border-b border-slate-100 dark:border-white/5">
-          <tr class="text-left [&>th]:px-4 [&>th]:py-2 [&>th]:font-medium [&>th]:text-slate-500 dark:[&>th]:text-slate-400">
-            <th>Scenario</th><th>Variant</th><th>Run</th><th data-tip="Step of the scenario, from 0">Step</th><th class="text-right">At</th><th>Problems</th>
+        <thead class="sticky top-0 z-[2] border-b border-slate-100 bg-white dark:border-white/5 dark:bg-slate-900">
+          <tr class="text-left [&>th]:px-4 [&>th]:py-2 [&>th]:text-xs [&>th]:font-medium [&>th]:text-slate-500 dark:[&>th]:text-slate-400">
+            <th>Scenario</th><th>Variant</th><th>Run</th><th class="text-right" data-tip="Step of the scenario, from 0">Step</th><th class="text-right">At</th><th>Problems</th>
           </tr>
         </thead>
         <tbody class="divide-y divide-slate-100 dark:divide-white/5">
@@ -157,7 +157,7 @@
             <td class="font-mono">{{ f.scenario }}</td>
             <td class="font-mono">{{ f.variant }}</td>
             <td><a href="?tab=replay&topology={{ topology }}&scenario={{ f.scenario }}&run={{ f.run }}&variant={{ f.variant }}" class="hit inline-block hover:underline" data-tip="Replay this run">#{{ f.run }}</a></td>
-            <td class="tabular-nums">{{ f.step }}</td>
+            <td class="text-right tabular-nums">{{ f.step }}</td>
             <td class="text-right tabular-nums whitespace-nowrap">{{ "%.1f" | format(f.t or 0) }} s</td>
             <td class="text-sm text-rose-700 dark:text-rose-300">{% for p in f.problems | problems %}<div>{{ p }}</div>{% else %}–{% endfor %}</td>
           </tr>

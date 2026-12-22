@@ -143,7 +143,7 @@ def test_a_check_page_shows_verdicts_output_and_files(client, lab_files):
     assert "The longest path from a start" in page and "every state in every order" in client.get("/model-checks").text
     assert "State 1" in client.get(f"/model-checks/{check_id}/log", params={"config": "cfg/a.cfg"}).text
     config = client.get(f"/model-checks/{check_id}/config", params={"name": "cfg/a.cfg"}).text
-    assert "State 1" in config and "X is violated" in config and "that breaks it" in config
+    assert "State 1" in config and "X is violated" in config and "breaks it" in config
     assert "MODULE MC" in client.get(f"/model-checks/{check_id}/file", params={"name": "MC.tla"}).text
     assert client.get(f"/model-checks/{check_id}/file", params={"name": "../x"}).status_code == 404
     assert f"/model-checks/{check_id}" in client.get("/simulation", params={"tab": "checks"}).text

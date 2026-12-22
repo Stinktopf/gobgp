@@ -30,7 +30,7 @@
 {% block title %}{{ title.get(f.kind, f.kind) | capitalize }} – Simulation – OBGP Lab{% endblock %}
 {% block head %}<script src="{{ static('sim-map.js') }}" defer></script><script src="{{ static('simulation.js') }}" defer></script>{% endblock %}
 {% block content %}
-{% call page_header("/simulation?search=" ~ search_id, "Simulation") %}
+{% call page_header("/simulation/" ~ search_id, search_title) %}
   <h1 class="text-2xl font-semibold tracking-tight first-letter:uppercase">{{ title.get(f.kind, f.detail) }}</h1>
   {{ star_button("case", search_id ~ "/" ~ finding_id, starred, "/simulation/" ~ search_id ~ "/" ~ finding_id, "this search", "star-title mr-auto") }}
   {% if model.checks %}<a href="/model-checks/{{ model.checks[0].id }}" class="btn">Open the model check</a>
@@ -66,7 +66,7 @@
       <div data-timeline tabindex="0" role="slider" aria-label="Every step, the problem in rose" aria-valuemin="0" class="basis-full"></div>
       <div class="flex gap-1">
         <button type="button" data-act="prev" class="btn btn-icon" aria-label="One step back" data-tip="One step back"><span class="rotate-90">{{ icon("chevron-down") }}</span></button>
-        <button type="button" data-act="play" class="btn btn-primary w-24" data-tip="Play step by step">{{ icon("play") }}<span>Play</span></button>
+        <button type="button" data-act="play" class="btn btn-primary w-24">{{ icon("play") }}<span>Play</span></button>
         <button type="button" data-act="next" class="btn btn-icon" aria-label="One step on" data-tip="One step on"><span class="-rotate-90">{{ icon("chevron-down") }}</span></button>
         <button type="button" data-act="loop" class="btn btn-icon" aria-pressed="false" data-tip="Play in a loop" aria-label="Play in a loop">{{ icon("repeat") }}</button>
       </div>
@@ -101,16 +101,12 @@
 {# The case in every tool, each at its own level: TLC over every order of the specification, the simulator over its
    orders of GoBGP's code, the lab over its runs on real routers. #}
 <div id="tools" class="card mt-4 overflow-x-auto">
-  <div class="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 pt-3 text-sm">
-    <p class="label">In every tool</p>
-    {% if c %}<a href="/model-checks/{{ c.id }}" class="hit hover:underline" data-tip="The model check">Model {{ c.id }}</a>{% if c.state != "done" %}{{ state_badge(c.state) }}{% endif %}{% endif %}
-    {% if lab %}<a href="/results/{{ lab[0].name }}" class="hit hover:underline" data-tip="The lab's result">Lab {{ lab[0].name }}</a>{% if lab[0].state != "finished" %}<span class="muted">{{ lab[0].state }}</span>{% endif %}{% endif %}
-  </div>
+  <p class="label px-4 pt-3">In every tool</p>
   <table class="list">
-    <thead><tr><th>Mode</th><th data-tip="TLC, every order of messages of the specification">Model</th><th data-tip="The simulator, its sampled orders of messages with GoBGP's code">Simulator</th><th data-tip="Runs on real routers that showed the problem">Lab</th></tr></thead>
+    <thead><tr><th>Mode</th><th data-tip="TLC, every order of messages of the specification">{% if c %}<a href="/model-checks/{{ c.id }}" class="hit hover:underline">Model</a>{% if c.state != "done" %} {{ state_badge(c.state) }}{% endif %}{% else %}Model{% endif %}</th><th data-tip="The simulator, its sampled orders of messages with GoBGP's code">Simulator</th><th data-tip="Runs on real routers that showed the problem">{% if lab %}<a href="/results/{{ lab[0].name }}" class="hit hover:underline">Lab</a>{% if lab[0].state != "finished" %} <span class="muted">{{ lab[0].state }}</span>{% endif %}{% else %}Lab{% endif %}</th></tr></thead>
     <tbody>
     {% for r in ladder %}
-      <tr {% if r.tlc %}onclick="location.href = '/model-checks/{{ c.id }}/config?name={{ r.tlc.cfg }}'"{% else %}class="cursor-default hover:bg-transparent"{% endif %}>
+      <tr {% if r.tlc %}onclick="location.href = '/model-checks/{{ c.id }}/config?name={{ r.tlc.cfg }}'"{% else %}class="static"{% endif %}>
         <td class="whitespace-nowrap">{% if r.tlc %}<a href="/model-checks/{{ c.id }}/config?name={{ r.tlc.cfg }}" class="font-mono">{{ r.mode }}</a>{% else %}<span class="font-mono">{{ r.mode }}</span>{% endif %}</td>
         <td>{% if not r.tlc %}<span class="muted">–</span>{% elif r.tlc.current %}{{ state_badge("running") }}{% elif not r.tlc.result %}{% if c.state in ("running", "queued") %}{{ state_badge("queued") }}{% endif %}{% elif r.tlc.result.verdict == "ok" %}{{ state_badge("holds") }}{% elif r.tlc.result.verdict == "time" %}{{ state_badge("out of time") }}{% else %}{{ state_badge("violated") }} <span class="muted text-xs">{{ r.tlc.error }}</span>{% endif %}</td>
         <td class="whitespace-nowrap">{% if r.sim %}<span class="text-rose-700 dark:text-rose-300">{% if r.sim.orders %}in {{ r.sim.shown }} of {{ r.sim.orders }} orders{% else %}seen{% endif %}</span>{% else %}<span class="muted">not seen</span>{% endif %}</td>

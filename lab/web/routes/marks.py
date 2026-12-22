@@ -26,7 +26,7 @@ def where(kind: str, name: str, dates: dict | None = None) -> dict:
     except (LookupError, ValueError):
         url = None
     else:
-        url = {"result": f"/results/{name}", "search": f"/simulation?search={name}"}.get(kind) or f"/simulation/{name}"
+        url = {"result": f"/results/{name}", "search": f"/simulation/{name}"}.get(kind) or f"/simulation/{name}"
     if kind == "page":
         return {"kind": kind, "name": name, "label": f"Page {name}", "url": name, "title": name}
     dates = {} if dates is None else dates

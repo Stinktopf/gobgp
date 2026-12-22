@@ -361,7 +361,7 @@ def search_ended(entry: dict) -> None:
         text = entry.get("error") or "stopped by hand"
     embed = {"title": f"Simulator search {state}", "color": color, "description": text[:4000]}
     if lab := load().get("lab"):
-        embed["url"] = f"{lab.rstrip('/')}/simulation?search={entry['id']}"
+        embed["url"] = f"{lab.rstrip('/')}/simulation/{entry['id']}"
     send(embed, mention=state == "failed")
 
 

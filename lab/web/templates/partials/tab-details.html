@@ -36,7 +36,7 @@
     <section class="card min-w-0 p-5 md:col-span-2">
       <h2 class="section-title mb-3">Host</h2>
       <dl class="facts md:grid md:grid-cols-2 md:gap-x-10 md:space-y-0 md:gap-y-1.5">
-        <div><dt>Created</dt><dd>{{ created(meta.created, "full") }}</dd></div>
+        <div><dt>Started</dt><dd>{{ created(meta.created, "full") }}</dd></div>
         {% if h.description %}<div><dt>Setup</dt><dd>{{ h.description }}</dd></div>{% endif %}
         {% if h.cpu_model %}<div><dt>CPU</dt><dd data-tip="{{ h.cpu_model }}">{{ h.cpus }} threads, {{ h.cpu_model | replace(" Processor", "") }}</dd></div>{% endif %}
         {% if h.memory_mb %}<div><dt>Memory</dt><dd>{{ (h.memory_mb / 1024) | round(0) | int }} GiB</dd></div>{% endif %}

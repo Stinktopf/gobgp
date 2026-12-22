@@ -1,0 +1,75 @@
+{% extends "base.html" %}
+{% from "macros.html" import list_header, problem, state_badge, group_body, icon, star_button %}
+{% set titles = {
+  "starred": "Starred",
+  "unreachable": "Routers lose a prefix that BGP reaches",
+  "black-hole": "Packets end at a router without a route",
+  "loop": "Packets circle at rest",
+  "no-convergence": "The network never comes to rest",
+  "leaked": "Routers use a leaked path",
+  "forward-valley": "Packets go against the relations",
+  "inconsistent-export": "An AS sends different paths",
+  "transient-loop": "Packets circle on the way to rest",
+  "transient-blocked": "Routers wait without a route",
+  "transient-hole": "Packets reach a router without a route",
+  "transient-lost": "Routers lose their own route for a while",
+  "repeat-update": "A router sends a neighbor more than one update",
+  "rest-states": "Orders of messages end in different rest states",
+  "less-preferred": "Routers take a less preferred route than under BGP",
+  "more-preferred": "Routers take a more preferred route than under BGP",
+  "longer-paths": "AS paths are longer in sum than under BGP",
+  "shorter-paths": "AS paths are shorter in sum than under BGP",
+} %}
+{# How far a queued or running search is: polled, the page reloads once it ends. #}
+{% macro search_progress(s) -%}
+{% include "partials/search-progress.html" %}
+{%- endmacro %}
+{% block title %}{{ title }} – OBGP Lab{% endblock %}
+{% block content %}
+{% if current.archived and not zenodo %}{% set upload_action, upload_name, upload_warning = "/simulation/" ~ current.id ~ "/zenodo", "The search", "" %}{% include "partials/zenodo-upload.html" %}{% endif %}
+<p class="mb-2 text-sm"><a href="/simulation" class="hit muted hover:text-slate-900 dark:hover:text-white">← Simulation</a></p>
+{% call list_header(title, "#findings" if groups else "") %}
+  {% if groups %}<button type="button" class="btn btn-icon" data-groups-all data-tip="Collapse all" aria-label="Collapse all">{{ icon("chevron-down", "group-chevron") }}</button>{% endif %}
+  {% if current.state in ("running", "queued") %}
+  <form method="post" action="/simulation/{{ current.id }}/stop">{% if current.state == "queued" %}<button class="btn btn-danger" data-confirm="Cancel this search?" data-confirm-text="It leaves the queue.">{{ icon("close") }}Cancel</button>{% else %}<button class="btn btn-danger" data-confirm="Stop this search?" data-confirm-text="What it found so far is lost.">{{ icon("close") }}Stop</button>{% endif %}</form>
+  {% else %}
+  {% if current.state == "done" %}{% set base, name, archived, warning = "/simulation/" ~ current.id, "this search", current.archived, "" %}{% include "partials/archive-actions.html" %}{% endif %}
+  {% if not current.archived %}<form method="post" action="/simulation/delete?ids={{ current.id }}"><button class="btn btn-danger" data-confirm="Delete this search?" data-confirm-text="Its findings and replays go with it.">{{ icon("delete") }}Delete</button></form>{% endif %}
+  {% endif %}
+{% endcall %}
+{{ problem(error) }}
+<p class="muted mb-4 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm">{% if current.state != "done" %}{{ state_badge(current.state) }}{% elif current.archived %}<span class="tag tag-accent" data-tip="Frozen with a manifest of every file">archived</span>{% endif %}<span>{% if current.tables == "both" %}One table and per neighbor{% elif current.tables %}Tables per neighbor{% else %}One table{% endif %}, {{ current.seeds }} message orders{% if current.transient %}, the way to rest{% endif %}.{% if current.state == "done" %} {{ problems }} {{ "problem" if problems == 1 else "problems" }} in {{ cases }} {{ "case" if cases == 1 else "cases" }}.{% endif %} Started {{ current.started | created }}{% if current.by %} by {{ current.by }}{% endif %}.</span></p>
+{% if current.state in ("running", "queued") %}
+<div class="card p-6 text-sm"><p class="mb-3">{{ "The search runs" if current.state == "running" else "The search is queued" }}. Its problems show here once it is done.</p>{{ search_progress(current) }}</div>
+{% elif current.state in ("failed", "stopped") %}
+<div class="card p-6 text-sm">The search {{ "was stopped" if current.state == "stopped" else "failed: " ~ current.error }}.</div>
+{% elif not current.findings %}
+<div class="card p-6 text-sm">Every mode behaved as BGP on every network of this search.</div>
+{% else %}
+{% if bars %}{% set bar_keys = ["rest", "way", "other"] %}
+{% set bar_colors = {"rest": "bg-rose-500 dark:bg-rose-400", "way": "bg-amber-500 dark:bg-amber-400", "other": "bg-slate-400 dark:bg-slate-500"} %}
+{% set bar_words = {"rest": "at rest", "way": "on the way to rest", "other": "other routes than BGP"} %}
+{% set bar_title = "Cases per mode" %}{% include "partials/bars.html" %}{% endif %}
+<div class="card overflow-x-auto lg:overflow-visible">
+  <table class="list list-sticky" id="findings" data-groups="simulation" data-fixed>
+    <thead><tr><th>Modes</th><th class="num hidden sm:table-cell" data-tip="Networks with the problem, the row opens the smallest">Examples</th><th class="num hidden sm:table-cell" data-tip="Of the smallest network">Routers</th><th class="num hidden sm:table-cell" data-tip="Messages until the smallest network rests, in the longest of its modes">Steps</th><th class="hidden md:table-cell" data-tip="Within its model the proof covers rest and no loops at rest">Proof</th></tr></thead>
+    {% for g in groups %}{% call group_body(g.kind, 5, g.problems | length, titles.get(g.kind, g.kind)) %}
+      {% for p in g.problems %}
+      <tr onclick="location.href = '/simulation/{{ current.id }}/{{ p.id }}'" data-item="{{ p.id }}" data-search="{{ titles.get(p.kind, p.kind) }} {{ p.modes | join(' ') }} {{ p.cause }} {{ p.families | join(' ') }}">
+        <td class="w-full max-w-0"><div class="flex items-center gap-2">{{ star_button("case", current.id ~ "/" ~ p.id, p.starred, "/simulation/" ~ current.id ~ "#findings", "this search") }}<div class="min-w-0 flex-1">
+          <a href="/simulation/{{ current.id }}/{{ p.id }}" class="block sm:truncate"><span class="font-medium">{{ p.label | identifiers }}</span>{% if p.cause %}<span class="muted">, {{ p.cause }}</span>{% endif %}{% set c = case_notes.get(current.id ~ "/" ~ p.id) %}{% if c %} <span class="note-count" data-tip="Open notes">{{ icon("note") }}{{ c }}</span>{% endif %}</a>
+          <span class="item-note block sm:truncate">{% if g.kind == "starred" %}{{ titles.get(p.kind, p.kind) }}, {% endif %}{% if p.proof == "contradicts it" %}<span class="font-semibold text-rose-700 md:hidden dark:text-rose-300">contradicts the proof, </span>{% endif %}{{ p.families | join(", ") | identifiers }}{% set ex0 = p.examples[0] %}{% set n = p.examples | length %}{% set counts = [n ~ (" examples" if n != 1 else " example"), "never at rest" if not ex0.rests else ("{:,}".format(ex0.steps) ~ " steps") if ex0.steps is not none else ""] | select | list %}<span class="sm:hidden">{{ ", " if p.families }}{{ counts | join(", ") }}</span></span>
+        </div></div></td>
+        <td class="num muted hidden sm:table-cell">{{ p.examples | length }}</td>
+        <td class="num muted hidden sm:table-cell">{{ p.examples[0].instance.routers }}</td>
+        {% set ex = p.examples[0] %}
+        <td class="num muted hidden whitespace-nowrap sm:table-cell" {% if not ex.rests %}data-tip="Never at rest"{% endif %}>{% if not ex.rests %}–{% elif ex.steps is not none %}{{ "{:,}".format(ex.steps) }}{% endif %}</td>
+        <td class="hidden whitespace-nowrap md:table-cell {% if p.proof == 'contradicts it' %}font-semibold text-rose-700 dark:text-rose-300{% else %}muted{% endif %}">{{ p.proof }}</td>
+      </tr>
+      {% endfor %}
+    {% endcall %}{% endfor %}
+  </table>
+</div>
+<script src="{{ static('groups.js') }}"></script>
+{% endif %}
+{% endblock %}

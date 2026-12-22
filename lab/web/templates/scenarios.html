@@ -4,8 +4,8 @@
 {% block content %}
 {% call list_header("Scenarios", "#scenarios") %}<button type="button" class="btn btn-icon" data-groups-all data-tip="Collapse all" aria-label="Collapse all">{{ icon("chevron-down", "group-chevron") }}</button><a href="/scenarios/new" class="btn btn-primary">{{ icon("add") }}New scenario</a>{% endcall %}
 {{ problem(error) }}
-<div class="card overflow-x-auto">
-  <table class="list" id="scenarios" data-groups="scenarios">
+<div class="card overflow-x-auto lg:overflow-visible">
+  <table class="list list-sticky" id="scenarios" data-groups="scenarios">
     <thead><tr><th>Scenario</th><th class="hidden sm:table-cell">Steps</th><th class="hidden md:table-cell">Used by</th><th class="num">Duration</th></tr></thead>
     {% for g in groups %}{% call group_body(g.name, 4, g["items"] | length) %}
       {% for s in g["items"] %}

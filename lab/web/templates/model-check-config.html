@@ -7,7 +7,7 @@
 <script src="{{ static('tla-networks.js') }}" defer></script>
 {% endif %}<script src="{{ static('seq.js') }}" defer></script>{% endblock %}
 {% block content %}
-<p class="mb-2 flex flex-wrap gap-x-4 text-sm"><a href="/model-checks/{{ check.id }}" class="muted hover:underline">← {{ check.spec }}.tla</a>{% if check.source %}<a href="/simulation/{{ check.source.search }}/{{ check.source.case }}" class="muted hover:underline">The finding in the simulator</a>{% endif %}</p>
+<p class="mb-2 flex flex-wrap gap-x-4 text-sm"><a href="/model-checks/{{ check.id }}" class="hit muted hover:text-slate-900 dark:hover:text-white">← {{ check.spec }}.tla</a>{% if check.source %}<a href="/simulation/{{ check.source.search }}/{{ check.source.case }}" class="muted hover:underline">The finding in the simulator</a>{% endif %}</p>
 <div class="mb-2 flex flex-wrap items-center gap-3">
   <div class="mr-auto min-w-0"><p class="muted font-mono text-sm break-all">{{ label }}</p><h1 class="text-2xl font-semibold tracking-tight">{{ headline }}</h1></div>
   {% if playable %}<a href="/model-checks/{{ check.id }}/play?name={{ config | urlencode }}" class="btn" data-tip="TLC's order of messages, played with GoBGP's decision code on the simulator's map">Play in the simulator</a>{% endif %}
@@ -24,18 +24,18 @@
 </div>{% endif %}
 <table class="list card mb-6" data-groups="model-check-config" data-fixed data-folded="output,config{{ ',states' if sequence }}">
   {% if trace %}{% call group_body("states", 1, trace | length, "TLC's states") %}
-  {% for st in trace %}<tr><td class="text-sm">
+  {% for st in trace %}<tr class="static"><td class="text-sm">
     <p class="mb-2 font-medium break-words">{{ st.title }}{% if st.same %} <span class="muted text-xs font-normal">{{ st.same }} variables unchanged</span>{% endif %}</p>
     <dl class="grid grid-cols-1 gap-x-4 gap-y-1 sm:grid-cols-[max-content_1fr]">
       {% for name, value in st.vars %}<dt class="muted font-mono text-xs">{{ name }}</dt><dd class="font-mono text-xs break-all whitespace-pre-wrap">{{ value }}</dd>{% endfor %}
     </dl>
   </td></tr>{% endfor %}
   {% endcall %}{% endif %}
-  {% call group_body("config", 1, cfg.count("\n") + 1 if cfg else 0, "Configuration") %}
-  <tr><td><pre class="font-mono text-xs whitespace-pre-wrap">{{ cfg }}</pre></td></tr>
+  {% call group_body("config", 1, none, "Configuration") %}
+  <tr class="static"><td><pre class="font-mono text-xs whitespace-pre-wrap">{{ cfg }}</pre></td></tr>
   {% endcall %}
-  {% call group_body("output", 1, (log or "").count("\n") + 1 if log else 0, "TLC output") %}
-  <tr><td><pre id="config-log"{% if live %} hx-get="/model-checks/{{ check.id }}/config?name={{ config | urlencode }}" hx-trigger="every 10s" hx-select="#config-log" hx-swap="outerHTML"{% endif %} class="max-h-[60vh] overflow-auto font-mono text-xs break-all whitespace-pre-wrap">{{ log or "No output yet." }}</pre></td></tr>
+  {% call group_body("output", 1, none, "TLC output") %}
+  <tr class="static"><td><pre id="config-log"{% if live %} hx-get="/model-checks/{{ check.id }}/config?name={{ config | urlencode }}" hx-trigger="every 10s" hx-select="#config-log" hx-swap="outerHTML"{% endif %} class="max-h-[60vh] overflow-auto font-mono text-xs break-all whitespace-pre-wrap">{{ log or "No output yet." }}</pre></td></tr>
   {% endcall %}
 </table>
 <script src="{{ static('groups.js') }}"></script>

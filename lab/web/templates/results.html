@@ -4,8 +4,8 @@
 {% block content %}
 {% call list_header("Results", "#results") %}
   <a class="btn" hidden data-compare data-tip="Two results side by side, with what differs">Compare</a>
-  <form method="post" hidden data-picked="run-again"><button class="btn" data-confirm="Run again?" data-confirm-safe data-confirm-text="Queues each experiment as its file is now." aria-label="Run again">{{ icon("play") }}Run again <span data-count></span></button></form>
-  <form method="post" hidden data-picked="delete"><button class="btn btn-danger" data-confirm="Delete?" data-confirm-text="Gone for good. Archived, legacy and running ones stay." aria-label="Delete">{{ icon("delete") }}Delete <span data-count></span></button></form>
+  <form method="post" hidden data-picked="run-again"><button class="btn" data-confirm="Run again?" data-confirm-safe data-confirm-text="Queues each experiment as its file is now.">{{ icon("play") }}Run again <span data-count></span></button></form>
+  <form method="post" hidden data-picked="delete"><button class="btn btn-danger" data-confirm="Delete?" data-confirm-text="Gone for good. Archived, legacy and running ones stay.">{{ icon("delete") }}Delete <span data-count></span></button></form>
   <nav class="segmented" aria-label="State">
     {% for key, label in [("all", "All"), ("private", "Private"), ("archived", "Archived"), ("legacy", "Legacy")] %}
     <a href="?show={{ key }}" {% if show == key %}aria-current="page"{% endif %}>{{ label }}</a>
@@ -13,10 +13,10 @@
   </nav>
 {% endcall %}
 {{ problem(error) }}
-<div class="card overflow-x-auto">
-  <table class="list" id="results">
+<div class="card overflow-x-auto lg:overflow-visible">
+  <table class="list list-sticky" id="results">
     <thead><tr>
-      <th class="w-0 pr-0"><label class="hit inline-flex" data-tip="Pick every result shown"><input type="checkbox" class="accent-uoft-700 dark:accent-uoft-400" aria-label="Pick every result shown" data-pick-all></label></th><th>Result</th><th class="hidden md:table-cell">Variants</th><th class="num hidden sm:table-cell">Runs</th><th class="num hidden sm:table-cell">Size</th><th class="num hidden sm:table-cell">Created</th><th></th>
+      <th class="w-0 pr-0"><label class="hit inline-flex" data-tip="Pick every result shown"><input type="checkbox" class="accent-uoft-700 dark:accent-uoft-400" aria-label="Pick every result shown" data-pick-all></label></th><th>Result</th><th class="hidden md:table-cell">Variants</th><th class="num hidden sm:table-cell">Runs</th><th class="num hidden sm:table-cell">Size</th><th class="num hidden sm:table-cell">Started</th><th></th>
     </tr></thead>
     <tbody>
       {% for r in results %}
@@ -26,7 +26,7 @@
           <label class="hit inline-flex"><input type="checkbox" class="accent-uoft-700 dark:accent-uoft-400" value="{{ r.name }}" aria-label="Pick {{ r.name }}" data-pick {% if r.state != "private" %}data-kept{% endif %}></label>
         </td>
         <td class="w-full max-w-0 sm:w-auto sm:max-w-md">
-          <div class="flex items-center gap-2">{{ star_button("result", r.name, r.name in starred, "/results?show=" ~ show, "the results") }}<div class="min-w-0 flex-1">
+          <div class="flex items-center gap-2 sm:w-md">{{ star_button("result", r.name, r.name in starred, "/results?show=" ~ show, "the results") }}<div class="min-w-0 flex-1">
           <a href="/results/{{ r.name }}" class="flex items-center gap-2">
             <span class="item-name min-w-0 max-sm:whitespace-normal max-sm:[overflow-wrap:anywhere]">{{ r.name }}</span>
             {% if r.state != "private" %}{{ visibility_tag(r) }}{% endif %}
@@ -63,7 +63,7 @@
       </tr>
       {% endfor %}
       {% for line in remote %}
-      <tr data-search="{{ line.name }}">
+      <tr class="static" data-search="{{ line.name }}">
         <td></td>
         <td class="w-full max-w-0 sm:w-auto sm:max-w-md">
           <span class="flex items-center gap-2"><span class="item-name text-slate-500 dark:text-slate-400">{{ line.name }}</span><span class="tag" data-tip="Archived on Zenodo{{ ' sandbox' if line.use == 'sandbox' }}, not in this lab">on Zenodo</span></span>

@@ -168,8 +168,12 @@ def model_check(request: Request, check_id: str, error: str = ""):
             "depth": result.get("depth"), "seconds": result.get("seconds"),
             "current": c == entry.get("current") and entry["state"] == "running",
             "href": f"/model-checks/{check_id}/config?name={c}"})
+    networks = {}  # per group the network its first configuration with one names
+    for c in entry["configs"]:
+        if tla.topology_of(c) not in networks and (n := tla.network(check_id, c)):
+            networks[tla.topology_of(c)] = n
     return render(request, "model-check.html", nav="model-checks", check=entry, error=error, files=tla.files(check_id),
-                  groups=[{"name": k, "rows": v} for k, v in groups.items()], **_archive_context("check", check_id))
+                  groups=[{"name": k, "rows": v, "network": networks.get(k)} for k, v in groups.items()], **_archive_context("check", check_id))
 
 
 @router.get("/model-checks/{check_id}/state")
@@ -200,7 +204,7 @@ def model_check_config(request: Request, check_id: str, name: str):
     return render(request, "model-check-config.html", nav="model-checks", check=entry, config=name, expect=expect, outcome=outcome, live=live,
                   verdict=verdict, result={"states": None, "depth": None, "seconds": None, "error": None, **result},
                   label=name.removeprefix("cfg/").removesuffix(".cfg"), log=(log := tla.log(check_id, name, 4000)), trace=tla.trace(log),
-                  cfg=tla.readable(tla.file_text(check_id, name)) if name in tla.files(check_id) else "")
+                  cfg=tla.readable(tla.file_text(check_id, name)) if name in tla.files(check_id) else "", network=tla.network(check_id, name))
 
 
 @router.get("/model-checks/{check_id}/log", response_class=Response)
@@ -226,7 +230,7 @@ def model_check_file(request: Request, check_id: str, name: str, raw: bool = Fal
 
 @router.post("/model-checks")
 async def model_check_start(request: Request):
-    """A check of the files uploaded, a ZIP or .tla and .cfg files, queued as a search is."""
+    """A check of the files uploaded, a ZIP or .tla, .cfg and network .json files, queued as a search is."""
     form = await request.form()
     files: dict[str, str] = {}
     try:
@@ -243,6 +247,8 @@ async def model_check_start(request: Request):
                 files[f"cfg/{name}"] = data.decode("utf-8", errors="replace")
             elif name.endswith(".tla"):
                 files[name] = data.decode("utf-8", errors="replace")
+            elif name.endswith(".json"):
+                files[f"networks/{name}"] = data.decode("utf-8", errors="replace")
         check_id = tla.start(files, str(form.get("spec") or "MC").removesuffix(".tla"), None, float(form.get("hours") or tla.HOURS),
                              by="web interface")
     except ValueError as e:

@@ -29,7 +29,9 @@ TLC_SHA256 = "936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88"
 JAVA_IMAGE = "eclipse-temurin:21-jre"
 LAB_JAVA_IMAGE = "obgp-lab/java:21"  # the lab's own name for it: uninstall removes this name, never the shared one
 
-NAME = re.compile(r"^(cfg/)?[A-Za-z0-9_][A-Za-z0-9_-]{0,63}\.(tla|cfg)$")  # never a leading -: TLC would read an option
+NAME = re.compile(r"^((cfg/)?[A-Za-z0-9_][A-Za-z0-9_-]{0,63}\.(tla|cfg)|networks/[A-Za-z0-9_][A-Za-z0-9_-]{0,63}\.json)$")  # never a leading -: TLC would read an option
+NETWORK = re.compile(r"^\\\*\s*network:\s*([A-Za-z0-9_][A-Za-z0-9_-]{0,63})\s*$", re.M)  # \* network: gr5 draws networks/gr5.json
+MAX_ROUTERS = 16
 MAX_BYTES = 2_000_000  # all files of a check together
 MAX_FILES = 400
 HOURS = 4.0            # per configuration, by default
@@ -108,7 +110,8 @@ def validate(files: dict[str, str], spec: str, configs: list[str]) -> list[str]:
     if len(files) > MAX_FILES:
         raise ValueError(f"At most {MAX_FILES} files.")
     if bad := sorted(n for n in files if not NAME.match(n)):
-        raise ValueError(f"Names are letters, digits, - and _, ending in .tla or .cfg, configurations also under cfg/: {', '.join(bad[:5])}.")
+        raise ValueError("Names are letters, digits, - and _, ending in .tla or .cfg, configurations also under cfg/, "
+                         f"networks as .json under networks/: {', '.join(bad[:5])}.")
     if sum(len(t.encode()) for t in files.values()) > MAX_BYTES:
         raise ValueError(f"The files are larger than {MAX_BYTES // 1_000_000} MB together.")
     if f"{spec}.tla" not in files:
@@ -121,7 +124,91 @@ def validate(files: dict[str, str], spec: str, configs: list[str]) -> list[str]:
     stems = [c.removeprefix("cfg/") for c in configs]
     if twice := sorted({c for c in configs if stems.count(c.removeprefix("cfg/")) > 1}):
         raise ValueError(f"Configurations with the same name in and outside cfg/: {', '.join(twice[:5])}.")
+    for c in configs:
+        if (m := NETWORK.search(files[c])) and f"networks/{m[1]}.json" not in files:
+            raise ValueError(f"{c} names the network {m[1]}, but networks/{m[1]}.json is not among the files.")
+    for name in sorted(n for n in files if n.startswith("networks/")):
+        try:
+            network_view(json.loads(files[name]))
+        except (ValueError, TypeError, KeyError, IndexError) as e:
+            raise ValueError(f"{name} is no network the lab can draw: {e}") from None
     return configs
+
+
+def network_view(inst: dict) -> dict:
+    """A network in the simulator's instance format as the lab draws a topology: routers named by names (else r0, r1
+    and so on), relations from customers ([provider, customer]) and peers, the links of up events dashed, as they come
+    up later, and one line of facts. ValueError for what is no such network."""
+    from . import simulate
+
+    if not isinstance(inst, dict):
+        raise ValueError("not a JSON object")
+    n = inst.get("routers")
+    if not isinstance(n, int) or not 1 <= n <= MAX_ROUTERS:
+        raise ValueError(f"routers is a number from 1 to {MAX_ROUTERS}")
+    pair = lambda v: isinstance(v, list) and len(v) == 2 and all(isinstance(x, int) and 0 <= x < n for x in v) and v[0] != v[1]
+    links = inst.get("links")
+    if not isinstance(links, list) or not all(pair(link) for link in links):
+        raise ValueError("links are pairs of two different routers")
+    linked = {frozenset(link) for link in links}
+    for key in ("customers", "peers"):
+        if not isinstance(inst.get(key, []), list) or not all(pair(v) and frozenset(v) in linked for v in inst.get(key, [])):
+            raise ValueError(f"{key} are pairs of linked routers")
+    origin = inst.get("origin", 0)
+    if not isinstance(origin, int) or not 0 <= origin < n:
+        raise ValueError("origin is one of the routers")
+    names = inst.get("names") or [simulate.router_name(i) for i in range(n)]
+    if (not isinstance(names, list) or len(names) != n or len(set(names)) != n
+            or not all(isinstance(x, str) and re.fullmatch(r"[A-Za-z0-9_-]{1,16}", x) for x in names)):
+        raise ValueError("names are one distinct name per router, letters, digits, - and _")
+    events = inst.get("events", [])
+    if not isinstance(events, list) or not all(isinstance(e, dict) and isinstance(e.get("kind"), str) for e in events):
+        raise ValueError("events are objects with a kind")
+    topology, _ = simulate.from_instance({**inst, "events": []})
+    rename = {simulate.router_name(i): names[i] for i in range(n)}
+    topology["routers"] = {rename[k]: {**r, "neighbors": [{**m, "name": rename[m["name"]]} for m in r["neighbors"]]}
+                           for k, r in topology["routers"].items()}
+    topology["roles"] = {"origins": [names[origin]]}
+    if inst.get("customers"):  # providers above their customers, each level ordered by its providers to cross little
+        providers = {i: [p for p, c in inst["customers"] if c == i] for i in range(n)}
+        depth: dict[int, int] = {}
+
+        def level(i: int, seen: frozenset = frozenset()) -> int:
+            if i in seen:
+                raise ValueError("customers form a cycle of providers")
+            if i not in depth:
+                depth[i] = 1 + max((level(p, seen | {i}) for p in providers[i]), default=-1)
+            return depth[i]
+        for i in range(n):
+            level(i)
+        x: dict[int, float] = {}
+        for d in range(max(depth.values()) + 1):
+            row = sorted((i for i in range(n) if depth[i] == d),
+                         key=lambda i: (sum(x[p] for p in providers[i]) / len(providers[i]) if providers[i] else 0, names[i]))
+            for k, i in enumerate(row):
+                x[i] = (k - (len(row) - 1) / 2) * 120
+        for i in range(n):
+            topology["routers"][names[i]]["position"] = {"x": x[i], "y": depth[i] * 100}
+    later = [[names[e["from"]], names[e["to"]]] for e in events
+             if e["kind"] == "up" and pair([e.get("from", 0), e.get("to", 0)]) and frozenset((e.get("from", 0), e.get("to", 0))) in linked]
+    flaps = sum(e["kind"] == "withdraw" for e in events)
+    facts = [f"{n} routers", "Gao-Rexford relations" if inst.get("customers") or inst.get("peers") else "no policies",
+             f"origin {names[origin]}"]
+    if flaps:
+        facts.append(f"the origin withdraws and announces again {({1: 'once', 2: 'twice'}).get(flaps, f'{flaps} times')}")
+    facts += [f"link {a} to {b} comes up later, dashed" for a, b in later]
+    return {"topology": topology, "later": later, "facts": ", ".join(facts) + "."}
+
+
+def network(check_id: str, cfg: str) -> dict | None:
+    """The network a configuration names with a line \\* network: name, as network_view draws it, or None."""
+    names = files(check_id)
+    if cfg not in names or not (m := NETWORK.search(file_text(check_id, cfg))) or f"networks/{m[1]}.json" not in names:
+        return None
+    try:
+        return {"name": m[1], **network_view(json.loads(file_text(check_id, f"networks/{m[1]}.json")))}
+    except (ValueError, TypeError, KeyError, IndexError):
+        return None  # checked at the start, so only a file changed by hand
 
 
 EXPECT = re.compile(r"^\\\*\s*expect:\s*(\w+)\s+violated\s*$", re.M)
@@ -149,7 +236,7 @@ def outcome(result: dict | None, expected: str | None) -> str | None:
 
 
 def from_zip(data: bytes) -> dict[str, str]:
-    """The .tla and .cfg files of a ZIP, a common top folder left out. Other files are skipped."""
+    """The .tla, .cfg and network .json files of a ZIP, a common top folder left out. Other files are skipped."""
     import io
     import zipfile
 
@@ -157,7 +244,7 @@ def from_zip(data: bytes) -> dict[str, str]:
         archive = zipfile.ZipFile(io.BytesIO(data))
     except zipfile.BadZipFile:
         raise ValueError("The upload is not a ZIP.") from None
-    names = [i.filename for i in archive.infolist() if not i.is_dir() and i.filename.endswith((".tla", ".cfg"))
+    names = [i.filename for i in archive.infolist() if not i.is_dir() and i.filename.endswith((".tla", ".cfg", ".json"))
              and not i.filename.startswith("__MACOSX/") and not i.filename.rsplit("/", 1)[-1].startswith("._")]
     tops = {n.split("/", 1)[0] for n in names}
     top = f"{tops.pop()}/" if len(tops) == 1 and all("/" in n for n in names) else ""

@@ -22,10 +22,10 @@
       <h2 class="font-semibold">New model check</h2>
       {{ icon_button("close", "Close", attrs="onclick=\"this.closest('dialog').close()\"", class="border-transparent shadow-none") }}
     </div>
-    <p class="muted px-5 text-sm" data-tip="Configurations in cfg/ or beside the specification. A line \* expect: Inv violated marks the violation one should find. The files stay on this host.">A ZIP or .tla and .cfg files.</p>
+    <p class="muted px-5 text-sm" data-tip="Configurations in cfg/ or beside the specification. A line \* expect: Inv violated marks the violation one should find, \* network: name draws networks/name.json. The files stay on this host.">A ZIP or .tla, .cfg and .json files.</p>
     <div class="flex flex-wrap items-center gap-2 border-t border-slate-900/5 px-5 py-4 mt-4 dark:border-white/10">
       <label class="btn cursor-pointer">{{ icon("upload") }}<span data-file>Files</span>
-        <input type="file" name="files" multiple required accept=".zip,.tla,.cfg" class="sr-only" onchange="this.form.querySelector('[data-file]').textContent = this.files.length === 1 ? this.files[0].name : this.files.length + ' files'">
+        <input type="file" name="files" multiple required accept=".zip,.tla,.cfg,.json" class="sr-only" onchange="this.form.querySelector('[data-file]').textContent = this.files.length === 1 ? this.files[0].name : this.files.length + ' files'">
       </label>
       <input name="spec" value="MC" class="input w-28 py-1.5 font-mono" aria-label="Module" data-tip="The module TLC checks">
       <input name="hours" type="number" min="0.5" max="48" step="0.5" value="4" class="input w-20 py-1.5 tabular-nums" aria-label="Hours per configuration" data-tip="Hours per configuration at most: then its verdict is out of time">

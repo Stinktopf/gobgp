@@ -1,13 +1,22 @@
 {% extends "base.html" %}
 {% from "macros.html" import problem, icon, group_body %}
 {% block title %}{{ label }} – OBGP Lab{% endblock %}
+{% block head %}{% if network %}
+<script src="{{ static('cytoscape.min.js') }}" defer></script>
+<script src="{{ static('graph.js') }}" defer></script>
+<script src="{{ static('tla-networks.js') }}" defer></script>
+{% endif %}{% endblock %}
 {% block content %}
 <p class="mb-2 text-sm"><a href="/model-checks/{{ check.id }}" class="muted hover:underline">← {{ check.spec }}.tla</a></p>
 <h1 class="mb-2 font-mono text-xl font-semibold break-all">{{ label }}</h1>
 <p class="muted mb-4 text-sm" id="config-verdict"{% if live %} hx-get="/model-checks/{{ check.id }}/config?name={{ config | urlencode }}" hx-trigger="every 10s" hx-select="#config-verdict" hx-swap="outerHTML"{% endif %}>{{ verdict }}{% if result.states is not none %}, {{ "{:,}".format(result.states) }} states{% endif %}{% if result.depth is not none %}, depth {{ result.depth }}{% endif %}{% if result.seconds is not none %}, {{ result.seconds | duration }}{% endif %}.{% if expect %} Expects {{ expect }} violated.{% endif %}</p>
 {{ problem(result.error if outcome == "unexpected" else "") }}
+{% if network %}<div class="card mb-6 p-4">
+  <div data-network="{{ network | tojson | forceescape }}" class="h-56 w-full" role="img" aria-label="The network {{ network.name }}: {{ network.facts }}"></div>
+  <p class="muted mt-1 text-sm">{{ network.facts }}</p>
+</div>{% endif %}
 {% if trace %}
-<h2 class="mb-2 text-sm font-medium">{% if result.error %}{{ result.error | replace("Error: ", "") }} {% endif %}The behavior TLC found, {{ trace | length }} states, each with what changed.</h2>
+<h2 class="mb-2 text-sm font-medium">{% if result.error %}{{ result.error | replace("Error: ", "") }} {% endif %}The behavior TLC found, {{ trace | length }} {{ "state" if trace | length == 1 else "states" }}, each with what changed.</h2>
 {% if "Invariant" in (result.error or "") %}<p class="muted mb-3 max-w-3xl text-sm">An invariant must be true in every state, so the behavior ends in the first state where it is false.</p>
 {% elif "emporal" in (result.error or "") %}<p class="muted mb-3 max-w-3xl text-sm">A property is about a whole behavior. The last entry shows where this one goes on forever without meeting it.</p>{% endif %}
 <ol class="mb-6 space-y-3">

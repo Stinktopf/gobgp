@@ -1,3 +1,7 @@
+import io
+import json
+import zipfile
+
 import pytest
 
 from lab import tla
@@ -16,6 +20,14 @@ Error: The behavior up to this point is:
 """
 CUT = """Progress(21) at 2026-10-28 16:51:34: 1,690,092 states generated (25,917 s/min), 451,436 distinct states found (6,273 ds/min), 105,170 states left on queue.
 """
+
+
+def packed(names):
+    data = io.BytesIO()
+    with zipfile.ZipFile(data, "w") as z:
+        for n in names:
+            z.writestr(n, "x")
+    return data.getvalue()
 
 
 def test_tlc_output_gives_a_verdict():
@@ -220,19 +232,10 @@ def test_tlc_that_ends_without_a_verdict_and_a_code_fails_the_check_and_runs_aga
 
 
 def test_names_and_zips_are_taken_with_care(lab_files):
-    import io
-    import zipfile
     with pytest.raises(ValueError, match="Names"):
         tla.validate({**SPEC, "-h.tla": ""}, "MC", [])
     with pytest.raises(ValueError, match="same name"):
         tla.validate({**SPEC, "a.cfg": ""}, "MC", [])
-
-    def packed(names):
-        data = io.BytesIO()
-        with zipfile.ZipFile(data, "w") as z:
-            for n in names:
-                z.writestr(n, "x")
-        return data.getvalue()
     assert sorted(tla.from_zip(packed(["specA/MC.tla", "specA/cfg/a.cfg", "__MACOSX/specA/._MC.tla", "specA/._x.tla"]))) == ["MC.tla", "cfg/a.cfg"]
     assert sorted(tla.from_zip(packed(["specA/MC.tla", "specB/MC.tla"]))) == []  # two folders: nothing at the top
     assert sorted(tla.from_zip(packed(["MC.tla", "cfg/a.cfg", "docs/x.tla"]))) == ["MC.tla", "cfg/a.cfg"]
@@ -276,3 +279,34 @@ def test_a_request_without_a_field_gets_a_page_of_the_lab(client):
     page = client.post("/queue/cancel", headers={"accept": "text/html"}, follow_redirects=False)
     assert page.status_code == 422 and "<html" in page.text and "lacks or has a wrong name" in page.text
     assert client.post("/queue/cancel").json()["detail"][0]["loc"][-1] == "name"  # scripts keep the plain answer
+
+
+GR5 = {"routers": 3, "origin": 0, "names": ["1", "2", "3"], "links": [[0, 1], [1, 2], [0, 2]], "customers": [[1, 0]], "peers": [[1, 2], [0, 2]],
+       "events": [{"kind": "down", "from": 0, "to": 2, "after": -1}, {"kind": "withdraw", "after": 1 << 30}, {"kind": "announce", "after": 1 << 30},
+                  {"kind": "up", "from": 0, "to": 2, "after": 1 << 30}]}
+
+
+def test_a_configuration_names_its_network_and_the_lab_draws_it(client, lab_files):
+    spec = {**SPEC, "cfg/a.cfg": "SPECIFICATION Spec\n\\* network: tri\n", "networks/tri.json": json.dumps(GR5)}
+    view = tla.network_view(GR5)
+    assert view["later"] == [["1", "3"]] and view["topology"]["roles"]["origins"] == ["1"]
+    assert {m["name"]: m.get("relation") for m in view["topology"]["routers"]["2"]["neighbors"]} == {"1": "customer", "3": "peer"}
+    assert view["facts"] == "3 routers, Gao-Rexford relations, origin 1, the origin withdraws and announces again once, link 1 to 3 comes up later, dashed."
+    for files, why in (({**SPEC, "cfg/a.cfg": "\\* network: gone\n"}, "networks/gone.json is not"),
+                       ({**spec, "networks/tri.json": "{}"}, "no network the lab can draw: routers"),
+                       ({**spec, "networks/tri.json": json.dumps({**GR5, "customers": [[1, 9]]})}, "customers"),
+                       ({**spec, "networks/x y.json": "{}"}, "Names")):
+        with pytest.raises(ValueError, match=why):
+            tla.validate(files, "MC", [])
+    check_id = tla.start(spec)
+    tla.stop(check_id)
+    assert tla.network(check_id, "cfg/a.cfg")["name"] == "tri" and tla.network(check_id, "cfg/b.cfg") is None
+    page = client.get(f"/model-checks/{check_id}").text
+    assert "tla-networks.js" in page and "data-network=" in page and "link 1 to 3 comes up later" in page
+    config = client.get(f"/model-checks/{check_id}/config", params={"name": "cfg/a.cfg"}).text
+    assert "data-network=" in config and "3 routers, Gao-Rexford relations" in config
+    assert "tla-networks.js" not in client.get(f"/model-checks/{check_id}/config", params={"name": "cfg/b.cfg"}).text
+    r = client.post("/model-checks", data={"spec": "MC", "hours": "1"}, follow_redirects=False,
+                    files=[("files", ("MC.tla", SPEC["MC.tla"])), ("files", ("a.cfg", "SPECIFICATION Spec\n\\* network: tri\n")), ("files", ("tri.json", json.dumps(GR5)))])
+    assert "networks/tri.json" in tla.files(r.headers["location"].rsplit("/", 1)[-1])
+    assert sorted(tla.from_zip(packed(["MC.tla", "cfg/a.cfg", "networks/tri.json"]))) == ["MC.tla", "cfg/a.cfg", "networks/tri.json"]

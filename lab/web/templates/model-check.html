@@ -3,6 +3,11 @@
 {% set words = {"holds": "holds", "expected": "violated as expected", "unexpected": "unexpected", "time": "out of time"} %}
 {% set colors = {"holds": "bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300", "expected": "bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300", "unexpected": "bg-rose-100 text-rose-800 dark:bg-rose-950 dark:text-rose-300", "time": "bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300"} %}
 {% block title %}Model check of {{ check.spec }}.tla – OBGP Lab{% endblock %}
+{% block head %}{% if groups | selectattr("network") | list %}
+<script src="{{ static('cytoscape.min.js') }}" defer></script>
+<script src="{{ static('graph.js') }}" defer></script>
+<script src="{{ static('tla-networks.js') }}" defer></script>
+{% endif %}{% endblock %}
 {% block content %}
 {% if check.archived and not zenodo %}{% set upload_action, upload_name, upload_warning = "/model-checks/" ~ check.id ~ "/zenodo", "The model check", "Its specification and configurations become public on Zenodo." %}{% include "partials/zenodo-upload.html" %}{% endif %}
 {% set c = check %}
@@ -32,6 +37,7 @@
   <table class="list" id="configs" data-groups="model-check" data-fixed>
     <thead><tr><th>Configuration</th><th>Verdict</th><th class="num" data-tip="Distinct states TLC found">States</th><th class="num hidden sm:table-cell" data-tip="Depth of the complete state graph">Depth</th><th class="num hidden sm:table-cell">Time</th></tr></thead>
     {% for g in groups %}{% call group_body(g.name, 5, g.rows | length, g.name) %}
+      {% if g.network %}{% set n = g.network %}{% include "partials/tla-network.html" %}{% endif %}
       {% for r in g.rows %}
       <tr onclick="location.href = '{{ r.href }}'" data-item="{{ r.config }}" data-search="{{ r.config }} {{ words.get(r.outcome, '') }}">
         <td class="w-full max-w-0"><a href="{{ r.href }}" class="block truncate font-mono text-sm">{{ r.label }}</a>

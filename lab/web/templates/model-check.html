@@ -32,9 +32,9 @@
 {{ problem(error) }}
 {{ problem(check.error) }}
 {% if check.error %}<p class="-mt-2 mb-4 text-sm"><a href="/model-checks/{{ check.id }}/log" target="_blank" class="muted hover:underline">The worker's log</a></p>{% endif %}
-<p class="muted mb-4 text-sm">{% if check.state != "done" %}{{ state_badge(check.state) }} {% elif check.archived %}<span class="tag tag-accent" data-tip="Frozen with a manifest of every file">archived</span> {% endif %}{{ check.ended.holds }} {{ "holds" if check.ended.holds == 1 else "hold" }}, {{ check.ended.expected }} violated as expected, {{ check.ended.unexpected }} unexpected, {{ check.ended.time }} out of time{% if check.ended.left %}, {{ check.ended.left }} left{% endif %}. Started {{ check.started | created }}{% if check.by %} by {{ check.by }}{% endif %}{% if check.workers %}, {{ check.workers }} workers, {{ (check.heap_mb / 1024) | round | int }} GiB heap{% endif %}.</p>
-<div class="card overflow-x-auto">
-  <table class="list" id="configs" data-groups="model-check" data-fixed>
+<p class="muted mb-4 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm">{% if check.state != "done" %}{{ state_badge(check.state) }}{% elif check.archived %}<span class="tag tag-accent" data-tip="Frozen with a manifest of every file">archived</span>{% endif %}<span>{{ check.ended.holds }} {{ "holds" if check.ended.holds == 1 else "hold" }}, {{ check.ended.expected }} violated as expected, {{ check.ended.unexpected }} unexpected, {{ check.ended.time }} out of time{% if check.ended.left %}, {{ check.ended.left }} left{% endif %}. Started {{ check.started | created }}{% if check.by %} by {{ check.by }}{% endif %}{% if check.workers %}, {{ check.workers }} workers, {{ (check.heap_mb / 1024) | round | int }} GiB heap{% endif %}.</span></p>
+<div class="card overflow-x-auto lg:overflow-visible">
+  <table class="list list-sticky" id="configs" data-groups="model-check" data-fixed>
     <thead><tr><th>Configuration</th><th class="hidden sm:table-cell">Verdict</th><th class="num" data-tip="Distinct states TLC found">States</th><th class="num hidden sm:table-cell" data-tip="The longest path from a start to a state">Depth</th><th class="num hidden sm:table-cell">Time</th></tr></thead>
     {% for g in groups %}{% call group_body(g.name, 5, g.rows | length, g.name) %}
       {% if g.network %}{% set n = g.network %}{% include "partials/tla-network.html" %}{% endif %}

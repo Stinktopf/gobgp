@@ -8,6 +8,8 @@
 {{ problem(result.error if outcome == "unexpected" else "") }}
 {% if trace %}
 <h2 class="mb-2 text-sm font-medium">{% if result.error %}{{ result.error | replace("Error: ", "") }} {% endif %}The behavior TLC found, {{ trace | length }} states, each with what changed.</h2>
+{% if "Invariant" in (result.error or "") %}<p class="muted mb-3 max-w-3xl text-sm">An invariant must be true in every state, so the behavior ends in the first state where it is false.</p>
+{% elif "emporal" in (result.error or "") %}<p class="muted mb-3 max-w-3xl text-sm">A property is about a whole behavior. The last entry shows where this one goes on forever without meeting it.</p>{% endif %}
 <ol class="mb-6 space-y-3">
   {% for st in trace %}
   <li class="card p-3 text-sm">

@@ -4,6 +4,17 @@
   <button type="button" class="btn btn-primary" onclick="document.getElementById('new-check').showModal()" data-tip="TLC checks every configuration, one after another, in the lab's queue">{{ icon("add") }}New model check</button>
 {% endcall %}
 {{ problem(error) }}
+<div class="mb-4 max-w-3xl text-sm">
+  <p class="muted">TLC searches every state a specification can reach, in every order of its steps. In each state it checks the invariants, over each behavior the properties. A configuration fixes the constants, such as a network and its modes. A simulation samples orders, TLC leaves none out, but only for the configurations it checks.</p>
+  <details><summary class="hit muted cursor-pointer py-1 text-xs">What the verdicts mean</summary>
+    <dl class="mt-2 grid grid-cols-[max-content_1fr] gap-x-3 gap-y-1 text-xs">
+      <dt class="font-medium">Holds</dt><dd class="muted">Every state searched, no violation.</dd>
+      <dt class="font-medium">Expected</dt><dd class="muted">A violation the configuration marks with <code>\* expect:</code>. It shows that a claim fails where it should, such as a theorem outside its assumptions.</dd>
+      <dt class="font-medium">Unexpected</dt><dd class="muted">A violation no line expects, an error, or no violation where one was expected.</dd>
+      <dt class="font-medium">Out of time</dt><dd class="muted">Not every state searched: no violation in the states reached, nothing more.</dd>
+    </dl>
+  </details>
+</div>
 
 <dialog id="new-check" class="dialog max-w-xl">
   <form method="post" action="/model-checks" enctype="multipart/form-data">

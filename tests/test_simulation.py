@@ -53,7 +53,7 @@ def test_a_search_is_kept_with_its_parameters_and_findings_by_kind(lab_files, fo
     assert simulation.searches()[0]["found"] == 3 and simulation.searches()[0]["problems"] == 2 and simulation.latest() == entry["id"]
 
 
-def test_a_case_names_every_mode_that_shows_it_on_its_network_and_plays_its_order_of_messages(lab_files, monkeypatch):
+def test_a_case_names_every_mode_that_shows_it_on_its_network_and_plays_its_order_of_messages(client, lab_files, monkeypatch):
     # The simulator kept this network for obgp-rp, and names every finding on it: obgp-sp too, at router 2.
     both = {**EXAMPLE, "findings": [EXAMPLE["finding"], {**EXAMPLE["finding"], "mode": "obgp-sp", "routers": [2]}]}
     other_seed = {**EXAMPLE, "instance": {**EXAMPLE["instance"], "seed": 1}}
@@ -66,6 +66,9 @@ def test_a_case_names_every_mode_that_shows_it_on_its_network_and_plays_its_orde
     assert [(p["kind"], p["modes"], len(p["examples"]), p["proof"]) for p in simulation.problems(kept)] == [
         ("unreachable", ["obgp-rp", "obgp-sp"], 1, "no claim"), ("unreachable", ["obgp-rp"], 2, "no claim"),
         ("transient-loop", ["obgp-rp"], 1, "no claim")]
+    # One bar per mode at the top of the search: its cases at rest and on the way to rest.
+    page = client.get(f"/simulation/{kept['id']}").text
+    assert "Cases per mode" in page and 'data-tip="3 at rest"' in page and 'data-tip="1 on the way to rest"' in page
     assert simulation.modes_label(["bgp", "obgp-rp", "obgp-sp", "obgp-hp", "obgp-np", "obgp-paper"]) == "bgp and every OBGP mode with one table"
     assert simulation.modes_label(list(simulation.MODES)) == "every mode"
     assert simulation.modes_label(["bgp", *simulation.OBGP_ONE, *simulation.OBGP_PN]) == "bgp and every OBGP mode"
@@ -152,12 +155,12 @@ def test_the_area_lists_searches_findings_and_opens_a_case(client, lab_files, fo
     assert client.get(f"/simulation?search={entry['id']}", follow_redirects=False).headers["location"] == f"/simulation/{entry['id']}"
     page = client.get(f"/simulation/{entry['id']}").text
     assert "Routers lose a prefix that BGP reaches" in page and "2 problems in 3 cases" in page
-    # One bar per mode at the top: its cases at rest and on the way to rest.
-    assert 'data-tip="2 at rest"' in page and 'data-tip="1 on the way to rest"' in page
+    # Bars per mode need two modes to compare: this search found its problems in one.
+    assert "Cases per mode" not in page
     # The two networks of the same problem are one row that opens the smaller, which offers the other.
     assert f'href="/simulation/{entry["id"]}/2"' in page and f'href="/simulation/{entry["id"]}/1"' not in page and "Delete" in page
     case = client.get(f"/simulation/{entry['id']}/2").text
-    assert "no route at rest" in case and "Router 3" in case and '<select data-mode' in case and "37 of 200" in case
+    assert "no route at rest" in case and "r3 has no route at rest" in case and '<select data-mode' in case and "37 of 200" in case
     assert '<option value="1" >Network 2 of 2' in case
     assert client.get(f"/simulation/{entry['id']}/9").status_code == 404
     assert client.get("/simulation/123").status_code == 404
@@ -285,7 +288,7 @@ def test_a_finding_of_a_case_opens_the_case(client, lab_files, monkeypatch):
     answer = client.get(f"/simulation/{entry['id']}/1", follow_redirects=False)
     assert answer.status_code == 307 and answer.headers["location"] == f"/simulation/{entry['id']}/0"
     case = client.get(f"/simulation/{entry['id']}/0").text
-    assert "obgp-rp, obgp-sp" in case and "in 37 of 200 gao-rexford networks" in case
+    assert "obgp-rp: 37 of 200 networks" in case and "obgp-sp: 37 of 200 networks" in case and "in 37 of 200 gao-rexford networks" in case
 
 
 def test_tables_per_neighbor_are_outside_the_published_proofs():
@@ -336,7 +339,7 @@ def test_a_link_down_a_filter_set_by_an_event_and_an_offer_through_its_own_as_ar
 
 def test_a_running_search_shows_how_far_it_is(client, lab_files):
     search_id = simulation.start()
-    assert "Queued" in client.get(f"/simulation/{search_id}/state").text
+    assert ">queued" in client.get(f"/simulation/{search_id}/state").text
     simulation._update(search_id, state="running", progress=0.25, began="2026-01-01T00:00:00+00:00", pid=os.getpid(), born=host.process_start(os.getpid()))
     shown = client.get(f"/simulation/{search_id}/state").text
     assert "25 %" in shown and "left" in shown

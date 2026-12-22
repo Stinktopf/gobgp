@@ -5,7 +5,10 @@
 {% set named = right if right in per_mode else shown[0] %}
 {% set pm = per_mode[named] %}
 {% set rs = pm.routers or [] %}
-{% set hit = ("router " ~ rs[0]) if rs | length == 1 else ("routers " ~ (rs[:-1] | join(", ")) ~ " and " ~ rs[-1]) if rs else "routers" %}
+{# Routers as the map names them: by their network's names, else by number. #}
+{% set names = example.instance.get("names") or [] %}
+{% set called = [] %}{% for r in rs %}{% set n = (names[r] if r < names | length else "") | string %}{% set _ = called.append(n if n and not n.isdigit() else "router " ~ n if n else "r" ~ r) %}{% endfor %}
+{% set hit = called[0] if rs | length == 1 else (called[:-1] | join(", ")) ~ " and " ~ called[-1] if rs else "routers" %}
 {# Theorems 1 and 2 promise that OBGP comes to rest and forwards without loops at rest, inside their model. #}
 {% set theorem = {"no-convergence": "the convergence proof", "loop": "the proof of loop-freedom at rest"}.get(f.kind) if proof == "contradicts it" else none %}
 {% set title = {
@@ -27,11 +30,11 @@
   "longer-paths": "AS paths are longer in sum than under BGP",
   "shorter-paths": "AS paths are shorter in sum than under BGP",
 } %}
-{% block title %}{{ title.get(f.kind, f.kind) | capitalize }} – Simulation – OBGP Lab{% endblock %}
+{% block title %}{% set heading = title.get(f.kind, f.kind) %}{{ heading[:1] | upper ~ heading[1:] if heading.startswith("router") else heading }} – Simulation – OBGP Lab{% endblock %}
 {% block head %}<script src="{{ static('sim-map.js') }}" defer></script><script src="{{ static('simulation.js') }}" defer></script>{% endblock %}
 {% block content %}
 {% call page_header("/simulation/" ~ search_id, search_title) %}
-  <h1 class="text-2xl font-semibold tracking-tight first-letter:uppercase">{{ title.get(f.kind, f.detail) }}</h1>
+  {% set heading = title.get(f.kind, f.detail) %}<h1 class="text-2xl font-semibold tracking-tight">{{ heading[:1] | upper ~ heading[1:] if heading.startswith("router") else heading }}</h1>
   {{ star_button("case", search_id ~ "/" ~ finding_id, starred, "/simulation/" ~ search_id ~ "/" ~ finding_id, "this search", "star-title mr-auto") }}
   {% if model.checks %}<a href="/model-checks/{{ model.checks[0].id }}" class="btn">Open the model check</a>
   {% elif model.why %}<span class="btn pointer-events-auto cursor-not-allowed opacity-50" data-tip="{{ model.why }}" aria-disabled="true">Check in every order</span>
@@ -89,10 +92,8 @@
       <p class="label">The network</p>
       {# One table: where the case was found, then the network and its policies, the rows the script adds. #}
       <dl data-policies class="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-sm">
-        <dt class="muted">Shows the problem in</dt><dd>{{ label }}</dd>
         {# Counted per family, mode and kind over every network of the family, this network one of them, and over the orders of messages tried on it. #}
         {% if pm.of %}<dt class="muted">How often</dt><dd {% if shown | length > 1 %}data-tip="{% for m in shown %}{{ m }}: {{ per_mode[m].count }} of {{ per_mode[m].of }} networks{% if per_mode[m].orders %}, {{ per_mode[m].shown }} of {{ per_mode[m].orders }} orders{% endif %}{% if not loop.last %}&#10;{% endif %}{% endfor %}"{% endif %}>in {{ "{:,}".format(pm.count) }} of {{ "{:,}".format(pm.of) }} {{ example.instance.family }} networks, {% set pct = 100 * pm.count / pm.of %}{{ "under 0.1" if pct < 0.1 else "{:.1f}".format(pct) }} %{% if pm.orders %}, and in {{ pm.shown }} of {{ pm.orders }} orders of messages{% endif %}</dd>{% endif %}
-        {% if lab %}{% set mine = lab[0].modes | selectattr("mode", "equalto", named) | first %}{% if mine and mine.runs %}<dt class="muted">Lab</dt><dd><a href="#tools" class="hit hover:underline">in {{ mine.seen }} of {{ mine.runs }} runs</a></dd>{% endif %}{% endif %}
       </dl>
     </div>
   </div>
@@ -114,7 +115,7 @@
     {% endfor %}
     </tbody>
   </table>
-  <p class="muted px-4 pb-3 text-xs text-pretty">The model covers every order, of the specification, not of GoBGP's code. The simulator samples orders, the lab runs real routers and cannot replay an order, so a rare problem may not show.</p>
+  <p class="muted px-4 pb-3 text-xs text-pretty">The model checks every order of the specification, the simulator samples orders of GoBGP's code, the lab runs real routers, where a rare order may not show.</p>
 </div>
 {% endif %}
 <script type="application/json" id="pure-modes">{{ pure_modes | tojson }}</script>

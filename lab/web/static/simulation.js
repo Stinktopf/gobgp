@@ -484,16 +484,18 @@
     // On a phone the map is wider than the screen: it opens at its middle, where the routers are, not at its margin.
     const box = parts.svg?.closest(".overflow-x-auto");
     if (box && box.scrollWidth > box.clientWidth) box.scrollLeft = (box.scrollWidth - box.clientWidth) / 2;
-    // One sentence under the title: why it happens, else what happens. Its steps as the counter under the map counts
+    // One sentence under the title: why it happens, nothing where only the title's words would repeat. Its steps as the counter under the map counts
     // them: a message's step is where it arrives, "sent at" where it leaves.
-    if (!t.problem) document.querySelector("[data-why]").textContent = `In ${t.mode} this network does not show the problem.`;
+    if (!t.problem) Object.assign(document.querySelector("[data-why]"), {textContent: `In ${t.mode} this network does not show the problem.`, hidden: false});
     else {
       const phase = (n, sent) => {
         const i = map.TL.findIndex((p) => p.k === n - 1 && p.ph === (sent ? "send" : "arrive"));
         return i >= 0 ? i : Math.max(0, map.TL.findIndex((p) => p.k === n - 1));
       };
-      document.querySelector("[data-why]").textContent = (why(t) || t.problem.text)
+      const line = document.querySelector("[data-why]");
+      line.textContent = (why(t) || (finding.kind === "unreachable" ? "" : t.problem.text))  // a lost route the title says already
         .replace(/\b(sent )?at step (\d+)/g, (_, sent, n) => `${sent || ""}in step ${phase(Number(n), !!sent)}`);
+      line.hidden = !line.textContent;
     }
   }
   // A menu whose mode has the problem is red, as are such modes in its list (ui.js carries both over).

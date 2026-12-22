@@ -46,7 +46,7 @@
 {% elif not current.findings %}
 <div class="card p-6 text-sm">Every mode behaved as BGP on every network of this search.</div>
 {% else %}
-{% if bars %}{% set bar_keys = ["rest", "way", "other"] %}
+{% if bars | length > 1 %}{% set bar_keys = ["rest", "way", "other"] %}
 {% set bar_colors = {"rest": "bg-rose-500 dark:bg-rose-400", "way": "bg-amber-500 dark:bg-amber-400", "other": "bg-slate-400 dark:bg-slate-500"} %}
 {% set bar_words = {"rest": "at rest", "way": "on the way to rest", "other": "other routes than BGP"} %}
 {% set bar_title = "Cases per mode" %}{% include "partials/bars.html" %}{% endif %}

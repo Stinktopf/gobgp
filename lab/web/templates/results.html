@@ -16,7 +16,7 @@
 <div class="card overflow-x-auto lg:overflow-visible">
   <table class="list list-sticky" id="results">
     <thead><tr>
-      <th class="w-0 pr-0"><label class="hit inline-flex" data-tip="Pick every result shown"><input type="checkbox" class="accent-uoft-700 dark:accent-uoft-400" aria-label="Pick every result shown" data-pick-all></label></th><th>Result</th><th class="hidden md:table-cell">Variants</th><th class="num hidden sm:table-cell">Runs</th><th class="num hidden sm:table-cell">Size</th><th class="num hidden sm:table-cell">Started</th><th></th>
+      <th class="w-0 pr-0"><label class="hit inline-flex" data-tip="Pick every result shown"><input type="checkbox" class="accent-uoft-700 dark:accent-uoft-400" aria-label="Pick every result shown" data-pick-all></label></th><th>Result</th><th class="hidden xl:table-cell">Variants</th><th class="num hidden sm:table-cell">Runs</th><th class="num hidden sm:table-cell">Size</th><th class="num hidden sm:table-cell">Started</th><th></th>
     </tr></thead>
     <tbody>
       {% for r in results %}
@@ -26,7 +26,7 @@
           <label class="hit inline-flex"><input type="checkbox" class="accent-uoft-700 dark:accent-uoft-400" value="{{ r.name }}" aria-label="Pick {{ r.name }}" data-pick {% if r.state != "private" %}data-kept{% endif %}></label>
         </td>
         <td class="w-full max-w-0 sm:w-auto sm:max-w-md">
-          <div class="flex items-center gap-2 sm:w-md">{{ star_button("result", r.name, r.name in starred, "/results?show=" ~ show, "the results") }}<div class="min-w-0 flex-1">
+          <div class="flex items-center gap-2 sm:w-80 lg:w-96">{{ star_button("result", r.name, r.name in starred, "/results?show=" ~ show, "the results") }}<div class="min-w-0 flex-1">
           <a href="/results/{{ r.name }}" class="flex items-center gap-2">
             <span class="item-name min-w-0 max-sm:whitespace-normal max-sm:[overflow-wrap:anywhere]">{{ r.name }}</span>
             {% if r.state != "private" %}{{ visibility_tag(r) }}{% endif %}
@@ -38,7 +38,7 @@
           </div></div>
         </td>
         {% set names = e.variants | map(attribute="name") | list %}
-        <td class="muted hidden font-mono text-xs whitespace-nowrap md:table-cell" data-tip="{{ names | join(', ') }}">{{ names | listing }}</td>
+        <td class="muted hidden font-mono text-xs whitespace-nowrap xl:table-cell" data-tip="{{ names | join(', ') }}">{{ names | listing }}</td>
         <td class="num muted hidden sm:table-cell">{% if s.total and s.done < s.total %}{{ s.done }}/{{ s.total }}{% elif s.total %}{{ s.total }}{% else %}{{ e.runs_total() }}{% endif %}</td>
         <td class="num muted hidden sm:table-cell">{{ sizes[r.name] | size }}</td>
         <td class="num muted hidden whitespace-nowrap sm:table-cell">{{ r.meta.created | created }}</td>
@@ -54,7 +54,7 @@
           <span class="item-name text-slate-500 dark:text-slate-400">{{ r.name }}</span>
           <span class="item-note">An older format of the lab{% if r.state == "legacy" %}, legacy{% endif %}</span>
         </td>
-        <td class="hidden md:table-cell"></td><td class="hidden sm:table-cell"></td>
+        <td class="hidden xl:table-cell"></td><td class="hidden sm:table-cell"></td>
         <td class="num muted hidden sm:table-cell">{{ sizes[r.name] | size }}</td>
         <td class="hidden sm:table-cell"></td>
         <td class="w-0 pr-5 text-right">
@@ -69,7 +69,7 @@
           <span class="flex items-center gap-2"><span class="item-name text-slate-500 dark:text-slate-400">{{ line.name }}</span><span class="tag" data-tip="Archived on Zenodo{{ ' sandbox' if line.use == 'sandbox' }}, not in this lab">on Zenodo</span></span>
           <a class="item-note hover:underline" href="https://doi.org/{{ line.doi }}" onclick="event.stopPropagation()">DOI {{ line.doi }}</a>
         </td>
-        <td class="hidden md:table-cell"></td><td class="hidden sm:table-cell"></td>
+        <td class="hidden xl:table-cell"></td><td class="hidden sm:table-cell"></td>
         <td class="num muted hidden sm:table-cell">{{ line.bytes | size }}</td>
         <td class="hidden sm:table-cell"></td>
         <td class="w-0 pr-5 text-right"><form method="post" action="/results/fetch/{{ line.name }}"><button class="btn" data-confirm="Fetch {{ line.name }}?" data-confirm-text="Downloads {{ line.bytes | size }} from Zenodo and checks every file against its manifest." data-confirm-safe>Fetch</button></form></td>

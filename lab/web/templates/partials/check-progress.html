@@ -1,7 +1,8 @@
+{% from "macros.html" import state_badge %}
 {# How far a queued or running model check is: polled, the page reloads once it ends. #}
 {% set est = c.estimate %}
 <div hx-get="/model-checks/{{ c.id }}/state" hx-trigger="every 5s" hx-swap="outerHTML" role="status" class="min-w-40">
-  {% if c.state == "queued" %}<span class="muted text-sm">Queued</span>
+  {% if c.state == "queued" %}{{ state_badge("queued") }}<span class="muted text-sm"></span>
   {% else %}{% set done = c.configs | length - c.ended.left %}
   <div class="h-1.5 overflow-hidden rounded-full bg-slate-200 dark:bg-slate-800"><div class="h-full rounded-full bg-uoft-700 dark:bg-uoft-400" style="width: {{ (100 * done / (c.configs | length)) | round(1) }}%"></div></div>
   <span class="muted text-xs tabular-nums" data-tip="{{ 'From configurations that ended on the same topology' ~ (', ' ~ est.unknown ~ ' without such a time' if est.unknown else '') ~ '. At most ' ~ (est.at_most_s | duration) ~ ', as the hours per configuration allow' ~ (('. The running one: ' ~ '{:,}'.format(est.states) ~ ' states, ' ~ '{:,}'.format(est.queue) ~ ' open') if est.states is not none else '') }}">{{ done }} of {{ c.configs | length }}, {% if est.unknown %}at most {{ est.at_most_s | duration }}{% else %}about {{ est.left_s | duration }} left{% endif %}</span>

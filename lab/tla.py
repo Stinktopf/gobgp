@@ -196,7 +196,7 @@ def network_view(inst: dict) -> dict:
              f"origin {names[origin]}"]
     if flaps:
         facts.append(f"the origin withdraws and announces again {({1: 'once', 2: 'twice'}).get(flaps, f'{flaps} times')}")
-    facts += [f"link {a} to {b} comes up later, dashed" for a, b in later]
+    facts += [f"the dashed link {a} to {b} comes up later" for a, b in later]
     return {"topology": topology, "later": later, "facts": ", ".join(facts) + "."}
 
 

@@ -291,7 +291,7 @@ def test_a_configuration_names_its_network_and_the_lab_draws_it(client, lab_file
     view = tla.network_view(GR5)
     assert view["later"] == [["1", "3"]] and view["topology"]["roles"]["origins"] == ["1"]
     assert {m["name"]: m.get("relation") for m in view["topology"]["routers"]["2"]["neighbors"]} == {"1": "customer", "3": "peer"}
-    assert view["facts"] == "3 routers, Gao-Rexford relations, origin 1, the origin withdraws and announces again once, link 1 to 3 comes up later, dashed."
+    assert view["facts"] == "3 routers, Gao-Rexford relations, origin 1, the origin withdraws and announces again once, the dashed link 1 to 3 comes up later."
     for files, why in (({**SPEC, "cfg/a.cfg": "\\* network: gone\n"}, "networks/gone.json is not"),
                        ({**spec, "networks/tri.json": "{}"}, "no network the lab can draw: routers"),
                        ({**spec, "networks/tri.json": json.dumps({**GR5, "customers": [[1, 9]]})}, "customers"),

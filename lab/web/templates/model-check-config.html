@@ -13,7 +13,7 @@
 {{ problem(result.error if outcome == "unexpected" else "") }}
 {% if network %}<div class="card mb-6 p-4">
   <div data-network="{{ network | tojson | forceescape }}" class="pointer-events-none h-56 w-full" role="img" aria-label="The network {{ network.name }}: {{ network.facts }}"></div>
-  <p class="muted mt-1 text-sm">{{ network.facts }}</p>
+  <p class="muted mt-1 text-sm text-pretty">{{ network.facts }}</p>
 </div>{% endif %}
 {% if trace %}
 <h2 class="mb-2 text-sm font-medium">{% if result.error %}{{ result.error | replace("Error: ", "") }} {% endif %}The behavior TLC found, {{ trace | length }} {{ "state" if trace | length == 1 else "states" }}, each with what changed.</h2>

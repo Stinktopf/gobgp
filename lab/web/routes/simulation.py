@@ -239,7 +239,8 @@ def model_check_config(request: Request, check_id: str, name: str):
     return render(request, "model-check-config.html", nav="model-checks", check=entry, config=name, expect=expect, outcome=outcome, live=live,
                   verdict=verdict, result={"states": None, "depth": None, "seconds": None, "error": None, **result},
                   label=name.removeprefix("cfg/").removesuffix(".cfg"), log=(log := tla.log(check_id, name, 4000)), trace=tla.trace(log),
-                  cfg=tla.readable(tla.file_text(check_id, name)) if name in tla.files(check_id) else "", network=tla.network(check_id, name),
+                  cfg=tla.readable(tla.file_text(check_id, name)) if name in tla.files(check_id) else "", network=(network := tla.network(check_id, name)),
+                  network_tools=network_tools(check_id, network["name"]) if network else None,
                   playable=tla.playable(check_id, name) is None, sequence=tla.sequence(check_id, name) if outcome in ("expected", "unexpected") else None,
                   headline=_headline(outcome, result, live), why=_why(outcome, result, expect, len(tla.trace(log)) if outcome in ("expected", "unexpected") else 0))
 
@@ -439,6 +440,31 @@ def tools(search_id: str, case_id: int) -> dict | None:
     model = _model(search_id, case_id, found)
     return {"model": model, "ladder": _ladder(model, found, lab), "lab": lab, "case_href": f"/simulation/{search_id}/{case_id}",
             "case_title": found["case"]["kind"]}
+
+
+def network_tools(check_id: str, net: str) -> dict | None:
+    """A network of a model check in every tool, as tools gives a case: the case's table where the check was made from
+    one, else per mode TLC's verdict, its counterexample to play in the simulator, and the lab's runs with a problem.
+    None where the check or the network is gone."""
+    try:
+        entry = tla.check(check_id)
+        cfgs = tla.configs_of(check_id, net)
+    except LookupError:
+        return None
+    if (src := entry.get("source") or {}).get("search"):
+        return tools(src["search"], src["case"])
+    if not cfgs:
+        return None
+    results = entry.get("results") or {}
+    tlc = {m: {"mode": m, "cfg": c, "result": results.get(c), "current": entry.get("current") == c,
+               "error": _violated((results.get(c) or {}).get("error", ""))} for m, c in cfgs.items()}
+    lab = simulation.lab_runs(tla.lab_name(check_id, net), None)
+    runs = {m["mode"]: m for m in (lab[0]["modes"] if lab else []) if m.get("runs")}
+    modes = [m for m in simulation.MODES if m in tlc or m in runs]
+    ladder = [{"mode": m, "tlc": tlc.get(m), "sim": None, "lab": runs.get(m),
+               "play": tlc[m]["cfg"] if m in tlc and tla.playable(check_id, tlc[m]["cfg"]) is None else None} for m in modes]
+    return {"model": {"checks": [entry], "rows": list(tlc.values())}, "ladder": ladder, "lab": lab, "case_href": None,
+            "lab_tip": "Runs on real routers with a problem"}
 
 
 def _ladder(model: dict, found: dict, lab: list[dict]) -> list[dict]:

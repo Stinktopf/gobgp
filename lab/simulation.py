@@ -684,10 +684,15 @@ def played(search_id: str, case_id: int, kind: str) -> list[dict]:
     runs done and those that showed the deviation, by a failed check of the
     case or a property of its kind. The lab cannot replay the simulator's
     order of messages: its share is not the simulator's."""
+    return lab_runs(lab_name(search_id, case_id), SHOWN_BY.get(kind, ()))
+
+
+def lab_runs(name: str, causes: tuple[str, ...] | None) -> list[dict]:
+    """The lab's results of an experiment, newest first: per mode the runs done and those that showed a problem, by a
+    failed check of its scenario or a property among causes, any property where causes is None."""
     from . import problems
     from .results import Dataset
 
-    name = lab_name(search_id, case_id)
     out = []
     for d in Dataset.all():
         if d.experiment.name != name:
@@ -700,7 +705,7 @@ def played(search_id: str, case_id: int, kind: str) -> list[dict]:
                 if any(e["name"] == "expect" and not e.get("passed", True) for e in run.get("events", [])):
                     seen.setdefault(k.variant, set()).add(k.index)
         for p in problems.broken(d):
-            if p["cause"] in SHOWN_BY.get(kind, ()):
+            if causes is None or p["cause"] in causes:
                 seen.setdefault(p["variant"], set()).add(p["run"])
         modes = [{"mode": v.name, "runs": runs.get(v.name, 0), "seen": len(seen.get(v.name, ()))} for v in d.experiment.variants]
         out.append({"name": d.name, "state": d.status.get("state", ""), "modes": modes})

@@ -1064,6 +1064,25 @@ def lab_name(check_id: str, net: str) -> str:
     return f"tla-{digits}-{net}"[:63]
 
 
+def from_lab(name: str) -> tuple[str, str] | None:
+    """The check and network an experiment of the lab was made from, by the name lab_name gave it, else None."""
+    if not (m := re.fullmatch(r"tla-([0-9a-z]+)-.+", name or "")):
+        return None
+    check_id = str(int(m[1], 36))
+    try:
+        entry = check(check_id)
+    except LookupError:
+        return None
+    nets = {v["name"] for v in networks(check_id, entry["configs"]).values()}
+    return next(((check_id, n) for n in sorted(nets) if lab_name(check_id, n) == name), None)
+
+
+def configs_of(check_id: str, net: str) -> dict[str, str]:
+    """The configurations of a check that name a network, by the mode each checks."""
+    entry = check(check_id)
+    return {mode_of(check_id, c): c for c, v in networks(check_id, entry["configs"]).items() if v["name"] == net and mode_of(check_id, c)}
+
+
 def to_lab(check_id: str, cfg: str) -> str:
     """Makes the network a configuration names an experiment of the lab: the network a topology, its events a
     scenario, every mode of the lab a variant, so that real routers run what the model checked. The lab checks every

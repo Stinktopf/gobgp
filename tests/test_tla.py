@@ -431,5 +431,9 @@ def test_a_counterexample_plays_on_the_simulators_map(client, lab_files, monkeyp
     experiment = lab_config.Experiment.load(lab_config.path(made))
     assert experiment.topologies == [made] and "obgp-rp" in [v.name for v in experiment.variants] and f"/model-checks/{check_id}/config" in experiment.description
     assert tla.to_lab(check_id, cfg) == made and "Play in the lab" in client.get(f"/model-checks/{check_id}/config?name={cfg}").text
+    # The lab's name leads back to the check and its network, the configuration page shows the network in every tool.
+    assert tla.from_lab(made) == (check_id, "line") and tla.from_lab("tla-zz-line") is None and tla.from_lab("sim-1-0") is None
+    page = client.get(f"/model-checks/{check_id}/config?name={cfg}").text
+    assert 'id="tools"' in page and "Play its counterexample" in page and "Runs on real routers with a problem" in page
     # Without a line \* deliveries: the diagram takes the variable that holds queues of messages.
     assert tla._deliveries("", TRACE.replace("/\\ inbox", "/\\ rib = << <<<<>>>> >>\n/\\ inbox", 1)) == "inbox" and tla._deliveries("\\* deliveries: q\n", TRACE) == "q"

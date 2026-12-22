@@ -23,6 +23,7 @@ from ... import (
     marks,
     simulate,
     simulation,
+    tla,
 )
 from ... import problems as problems_module
 from ...problems import PROPERTIES, allowed_predicted, fails, twins_of, verdict
@@ -495,9 +496,13 @@ def result(request: Request, name: str, tab: str = "runs", metric: str = "",
         return render(request, "result-analysing.html", nav="results", result=dataset, progress=analysis.PROGRESS.get(str(dataset.path)))
     metrics = metrics_of(dataset)
     metric = metric if metric in metrics else next(iter(metrics))
-    from .simulation import tools  # a result made from a case of the simulator shows the case in every tool
-    case = simulation.from_lab(dataset.experiment.name) if tab == "runs" else None
-    return render(request, "result.html", nav="results", tab=tab, metric=metric, tabs=TABS, metrics=metrics, case_tools=tools(*case) if case else None,
+    from .simulation import network_tools, tools  # a result made from a case or a model check shows it in every tool
+    name, case_tools = dataset.experiment.name, None
+    if tab == "runs" and (case := simulation.from_lab(name)):
+        case_tools = tools(*case)
+    elif tab == "runs" and (net := tla.from_lab(name)):
+        case_tools = network_tools(*net)
+    return render(request, "result.html", nav="results", tab=tab, metric=metric, tabs=TABS, metrics=metrics, case_tools=case_tools,
                   error=error, marks_on={"kind": "result", "name": dataset.name}, **result_context(dataset, tab, topology, scenario, variant))
 
 

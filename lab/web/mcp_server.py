@@ -29,7 +29,8 @@ Before the lab, the simulator plays one prefix on every small network with the r
 decision code: simulation_searches lists its searches, simulation_search the findings of one,
 simulation_case plays a finding step by step, a page at a time, predict plays one topology and scenario of
 the lab, start_simulation starts a search,
-stop_simulation stops it and simulation_to_lab makes a finding an experiment to start.
+stop_simulation stops it, simulation_to_lab makes a finding an experiment to start and
+simulation_to_model a model check of its network in every order.
 start_model_check checks a TLA+ specification with TLC in the queue, model_checks and model_check
 tell the verdicts, model_check_log the end of TLC's output.
 marks reads the stars and notes people and agents left on results, searches and cases, star and add_note set them.
@@ -76,7 +77,7 @@ def server(control: bool) -> MCPServer:
                          ("start_simulation", agent.start_simulation), ("stop_simulation", agent.stop_simulation),
                          ("start_model_check", agent.start_model_check), ("stop_model_check", agent.stop_model_check),
                          ("resume_model_check", agent.resume_model_check), ("rerun_model_check", agent.rerun_model_check),
-                         ("simulation_to_lab", agent.simulation_to_lab), ("predict_again", agent.predict_again),
+                         ("simulation_to_lab", agent.simulation_to_lab), ("simulation_to_model", agent.simulation_to_model), ("predict_again", agent.predict_again),
                          ("fetch_result", agent.fetch_result),
                          ("star", agent.star), ("add_note", agent.add_note), ("edit_note", agent.edit_note)):
             s.tool(name=name, annotations=CONTROL)(with_reasons(fn))

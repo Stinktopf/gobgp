@@ -12,6 +12,7 @@ import os
 import re
 import shutil
 import signal
+import string
 import subprocess
 import threading
 import time
@@ -19,7 +20,7 @@ import urllib.request
 from datetime import UTC, datetime
 from pathlib import Path
 
-from . import config, host, simulation
+from . import config, host, simulate, simulation
 from .config import write_atomic
 from .results import queue_file, queued
 
@@ -29,7 +30,7 @@ TLC_SHA256 = "936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88"
 JAVA_IMAGE = "eclipse-temurin:21-jre"
 LAB_JAVA_IMAGE = "obgp-lab/java:21"  # the lab's own name for it: uninstall removes this name, never the shared one
 
-NAME = re.compile(r"^((cfg/)?[A-Za-z0-9_][A-Za-z0-9_-]{0,63}\.(tla|cfg)|networks/[A-Za-z0-9_][A-Za-z0-9_-]{0,63}\.json)$")  # never a leading -: TLC would read an option
+NAME = re.compile(r"^((cfg/)?[A-Za-z0-9_][A-Za-z0-9_-]{0,63}\.(tla|cfg)|networks/[A-Za-z0-9_][A-Za-z0-9_-]{0,63}\.json|network\.(tla|cfg)\.in)$")  # never a leading -: TLC would read an option
 NETWORK = re.compile(r"^\\\*\s*network:\s*([A-Za-z0-9_][A-Za-z0-9_-]{0,63})\s*$", re.M)  # \* network: gr5 draws networks/gr5.json
 MAX_ROUTERS = 16
 MAX_BYTES = 2_000_000  # all files of a check together
@@ -111,7 +112,7 @@ def validate(files: dict[str, str], spec: str, configs: list[str]) -> list[str]:
         raise ValueError(f"At most {MAX_FILES} files.")
     if bad := sorted(n for n in files if not NAME.match(n)):
         raise ValueError("Names are letters, digits, - and _, ending in .tla or .cfg, configurations also under cfg/, "
-                         f"networks as .json under networks/: {', '.join(bad[:5])}.")
+                         f"networks as .json under networks/, templates network.tla.in and network.cfg.in: {', '.join(bad[:5])}.")
     if sum(len(t.encode()) for t in files.values()) > MAX_BYTES:
         raise ValueError(f"The files are larger than {MAX_BYTES // 1_000_000} MB together.")
     if f"{spec}.tla" not in files:
@@ -191,11 +192,14 @@ def network_view(inst: dict) -> dict:
             topology["routers"][names[i]]["position"] = {"x": x[i], "y": depth[i] * 100}
     later = [[names[e["from"]], names[e["to"]]] for e in events
              if e["kind"] == "up" and pair([e.get("from", 0), e.get("to", 0)]) and frozenset((e.get("from", 0), e.get("to", 0))) in linked]
-    flaps = sum(e["kind"] == "withdraw" for e in events)
+    changes = [e["kind"] for e in events if e["kind"] in ("withdraw", "announce")]
     facts = [f"{n} routers", "Gao-Rexford relations" if inst.get("customers") or inst.get("peers") else "no policies",
              f"origin {names[origin]}"]
-    if flaps:
-        facts.append(f"the origin withdraws and announces again {({1: 'once', 2: 'twice'}).get(flaps, f'{flaps} times')}")
+    if len(changes) > 3:
+        facts.append(f"the origin withdraws and announces again in turn, {len(changes)} changes")
+    elif changes:
+        words = [("withdraws" if k == "withdraw" else "announces") + (" again" if i else "") for i, k in enumerate(changes)]
+        facts.append("the origin " + (", ".join(words[:-1]) + " and " if len(words) > 1 else "") + words[-1])
     facts += [f"the dashed link {a} to {b} comes up later" for a, b in later]
     return {"topology": topology, "later": later, "facts": ", ".join(facts) + "."}
 
@@ -224,6 +228,110 @@ def network(check_id: str, cfg: str) -> dict | None:
 
 EXPECT = re.compile(r"^\\\*\s*expect:\s*(\w+)\s+violated\s*$", re.M)
 TEMPORAL = "Temporal"  # \* expect: Temporal violated: TLC names no temporal property it finds violated
+
+
+# A finding of the simulator checked in every order. The lab knows no constant of the specification: a check that
+# brings network.tla.in and network.cfg.in says how a network fills them, with ${name}, ${routers}, ${origin},
+# ${links}, ${customers}, ${new}, ${gr}, ${flaps}, ${per_neighbor} and ${pruning} in TLA+'s own notation.
+TEMPLATES = ("network.tla.in", "network.cfg.in")
+MODEL_PRUNING = {"obgp-np": "none", "obgp-sp": "soft", "obgp-hp": "hard", "obgp-rp": "refresh"}
+MODEL_MODES = tuple(m + t for t in ("", "-pn") for m in MODEL_PRUNING)
+MAX_MODEL_ROUTERS = 7
+# What a model of one prefix takes from an instance. AS numbers and router IDs are left out: the model breaks
+# ties by the routers' numbers.
+MODEL_KEYS = {"family", "seed", "routers", "origin", "links", "customers", "peers", "events", "asns", "router_ids", "names"}
+
+
+def model_modes(modes: list[str]) -> list[str]:
+    """The modes of a finding the model has, each with its pair of the other table mode, in the lab's order."""
+    base = {m.removesuffix("-pn") for m in modes if m in MODEL_MODES}
+    return [m for m in MODEL_MODES if m.removesuffix("-pn") in base]
+
+
+def _tla_set(items) -> str:
+    return "{" + ",".join(items) + "}"
+
+
+def model_network(inst: dict) -> dict:
+    """What the templates get from a network, routers numbered from 1, or ValueError with what the model cannot take:
+    one prefix, Gao-Rexford relations or none, at most one link that comes up at rest after being down from the
+    start, and the origin withdrawing and announcing again before that."""
+    reasons = [f"{k.replace('_', ' ')}" for k in sorted(inst) if k not in MODEL_KEYS and inst[k] not in (None, [], {}, "", 0, False)]
+    if reasons:
+        raise ValueError(f"The model has no {', '.join(reasons)}.")
+    n = inst.get("routers")
+    if not isinstance(n, int) or not 2 <= n <= MAX_MODEL_ROUTERS:
+        raise ValueError(f"The model takes 2 to {MAX_MODEL_ROUTERS} routers.")
+    pair = lambda a, b: f"<<{a + 1},{b + 1}>>"
+    links = [tuple(map(int, link)) for link in inst.get("links") or []]
+    new, flaps, down = None, 0, None
+    for e in inst.get("events") or []:
+        kind, after = e.get("kind"), e.get("after", 0)
+        if kind == "down" and after == simulate.BEFORE and down is None:
+            down = (e.get("from"), e.get("to"))
+        elif kind == "up" and after == simulate.QUIET and down is not None and {e.get("from"), e.get("to")} == set(down) and new is None:
+            new = down
+        elif kind in ("withdraw", "announce") and new is None and kind == ("withdraw", "announce")[flaps % 2]:
+            flaps += 1
+        else:
+            raise ValueError("The model has only a link down from the start that comes up once at rest, and before "
+                             "that the origin withdrawing and announcing again in turn.")
+    if down is not None and new is None:
+        raise ValueError("The model has no link that stays down.")
+    rest = [link for link in links if new is None or set(link) != set(new)]
+    gr = bool(inst.get("customers") or inst.get("peers"))
+    return {"routers": _tla_set(str(i + 1) for i in range(n)), "origin": str(inst.get("origin", 0) + 1),
+            "links": _tla_set(pair(a, b) for a, b in rest), "new": _tla_set([pair(*new)] if new else []),
+            "customers": _tla_set(pair(c, p) for p, c in inst.get("customers") or []),
+            "gr": "TRUE" if gr else "FALSE", "flaps": str(flaps)}
+
+
+def spec_source() -> str | None:
+    """The newest check that brings both templates: a finding is checked with its specification."""
+    for entry in checks():
+        if all(t in files(entry["id"]) for t in TEMPLATES):
+            return entry["id"]
+    return None
+
+
+def for_case(search_id: str, case_id: int) -> list[dict]:
+    """The checks of a finding, the newest first."""
+    return [c for c in checks() if c.get("source", {}).get("search") == search_id and c["source"].get("case") == case_id]
+
+
+def from_case(search_id: str, case_id: int, hours: float = HOURS, by: str | None = None) -> str:
+    """Queues a check of a finding in every order: its network fills the templates of the newest check that has
+    them, once per mode of the finding the model has and its pair, with that check's other modules. A case with a
+    check gets that one."""
+    src = spec_source()
+    if src is None:
+        raise ValueError("No model check brings network.tla.in and network.cfg.in: upload a specification with them first.")
+    found = simulation.case_of(simulation.search(search_id), case_id)
+    if found is None:
+        raise LookupError(f"No case {case_id} in search {search_id}.")
+    case_id = found["case"]["id"]  # a finding of the case names it as well
+    if existing := for_case(search_id, case_id):
+        return existing[0]["id"]
+    modes = model_modes(found["case"]["modes"])
+    if not modes:
+        raise ValueError(f"The model has none of the modes {', '.join(found['case']['modes'])}.")
+    inst = found["case"]["instance"]
+    values = model_network(inst)
+    name, spec = f"case{case_id}", check(src)["spec"]
+    tla_in, cfg_in = (string.Template(file_text(src, t)) for t in TEMPLATES)
+    got = {n: file_text(src, n) for n in files(src) if n.endswith(".tla") and n != f"{spec}.tla"}
+    try:
+        got[f"{spec}.tla"] = tla_in.substitute(values, name=name, per_neighbor="FALSE", pruning="none")
+        for m in modes:
+            got[f"cfg/{name}-{m}.cfg"] = (cfg_in.substitute(values, name=name, per_neighbor="TRUE" if m.endswith("-pn") else "FALSE",
+                                                            pruning=MODEL_PRUNING[m.removesuffix("-pn")]).rstrip("\n")
+                                          + f"\n\\* network: {name}\n")
+    except (KeyError, ValueError) as e:
+        raise ValueError(f"The templates of check {src} name what a network does not give: {e}.") from None
+    net = {k: v for k, v in inst.items() if k in MODEL_KEYS - {"family", "seed", "asns", "router_ids"}}
+    got[f"networks/{name}.json"] = json.dumps({**net, "names": [str(i + 1) for i in range(inst["routers"])]}, indent=1)
+    return start(got, spec, sorted(n for n in got if n.endswith(".cfg")), hours, by=by,
+                 source={"search": search_id, "case": case_id, "spec": src})
 
 
 def expectations(files: dict[str, str], configs: list[str]) -> dict[str, str]:
@@ -269,7 +377,7 @@ def from_zip(data: bytes) -> dict[str, str]:
 
 
 def start(files: dict[str, str], spec: str = "MC", configs: list[str] | None = None, hours: float = HOURS,
-          by: str | None = None) -> str:
+          by: str | None = None, source: dict | None = None) -> str:
     """Keeps the files and queues the check: it runs when nothing runs before it,
     as a search of the simulator does."""
     configs = validate(files, spec, configs or [])
@@ -284,7 +392,8 @@ def start(files: dict[str, str], spec: str = "MC", configs: list[str] | None = N
             (d / "spec" / name).write_text(text)
         entry = {"id": check_id, "started": now.isoformat(timespec="seconds"), "by": by, "spec": spec,
                  "configs": configs, "hours": hours, "state": "queued", "results": {}, "expect": expectations(files, configs),
-                 "fingerprint": hashlib.sha256(json.dumps(files, sort_keys=True).encode()).hexdigest()[:16]}
+                 "fingerprint": hashlib.sha256(json.dumps(files, sort_keys=True).encode()).hexdigest()[:16],
+                 **({"source": source} if source else {})}
         write_atomic(d / "check.json", json.dumps(entry, indent=1))
         queue_file().parent.mkdir(parents=True, exist_ok=True)
         write_atomic(queue_file(), json.dumps(queued() + [queue_name(check_id)]))
@@ -386,7 +495,8 @@ def rerun(check_id: str, hours: float = 0, by: str | None = None) -> str:
     The check itself stays as it is."""
     entry = check(check_id)
     got = {name: file_text(check_id, name) for name in files(check_id)}
-    return start(got, entry["spec"], [c for c in entry["configs"] if c in got], hours or entry["hours"], by=by)
+    return start(got, entry["spec"], [c for c in entry["configs"] if c in got], hours or entry["hours"], by=by,
+                 source=entry.get("source"))
 
 
 def delete(check_id: str) -> dict:

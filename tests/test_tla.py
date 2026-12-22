@@ -291,7 +291,7 @@ def test_a_configuration_names_its_network_and_the_lab_draws_it(client, lab_file
     view = tla.network_view(GR5)
     assert view["later"] == [["1", "3"]] and view["topology"]["roles"]["origins"] == ["1"]
     assert {m["name"]: m.get("relation") for m in view["topology"]["routers"]["2"]["neighbors"]} == {"1": "customer", "3": "peer"}
-    assert view["facts"] == "3 routers, Gao-Rexford relations, origin 1, the origin withdraws and announces again once, the dashed link 1 to 3 comes up later."
+    assert view["facts"] == "3 routers, Gao-Rexford relations, origin 1, the origin withdraws and announces again, the dashed link 1 to 3 comes up later."
     for files, why in (({**SPEC, "cfg/a.cfg": "\\* network: gone\n"}, "networks/gone.json is not"),
                        ({**spec, "networks/tri.json": "{}"}, "no network the lab can draw: routers"),
                        ({**spec, "networks/tri.json": json.dumps({**GR5, "customers": [[1, 9]]})}, "customers"),
@@ -310,3 +310,58 @@ def test_a_configuration_names_its_network_and_the_lab_draws_it(client, lab_file
                     files=[("files", ("MC.tla", SPEC["MC.tla"])), ("files", ("a.cfg", "SPECIFICATION Spec\n\\* network: tri\n")), ("files", ("tri.json", json.dumps(GR5)))])
     assert "networks/tri.json" in tla.files(r.headers["location"].rsplit("/", 1)[-1])
     assert sorted(tla.from_zip(packed(["MC.tla", "cfg/a.cfg", "networks/tri.json"]))) == ["MC.tla", "cfg/a.cfg", "networks/tri.json"]
+
+
+TLA_IN = "---- MODULE MC ----\nEXTENDS OBGP\n${name}_Links == ${links}\n${name}_CP == ${customers}\n${name}_New == ${new}\n====\n"
+CFG_IN = ('SPECIFICATION Spec\nCONSTANTS Routers=${routers} D=${origin} GR=${gr} PerNeighbor=${per_neighbor} Pruning="${pruning}" '
+          "Flaps=${flaps} Links<-${name}_Links CP<-${name}_CP NewLink<-${name}_New\n")
+FINDING = {"instance": {"family": "gao-rexford", "routers": 4, "origin": 0, "links": [[0, 1], [0, 2], [1, 2], [1, 3]],
+                        "customers": [[1, 0], [2, 0], [3, 1]], "peers": [[1, 2]], "seed": 3},
+           "finding": {"mode": "obgp-rp", "kind": "unreachable", "routers": [3], "detail": "BGP has a path, this mode none"},
+           "results": {}, "count": 37, "of": 200, "in_model": False, "shown": {"obgp-rp/unreachable": 7}, "orders": 20}
+
+
+def test_a_network_fills_the_templates_in_tla_notation_or_is_refused_with_the_reason():
+    assert tla.model_network(FINDING["instance"]) == {
+        "routers": "{1,2,3,4}", "origin": "1", "links": "{<<1,2>>,<<1,3>>,<<2,3>>,<<2,4>>}", "new": "{}",
+        "customers": "{<<1,2>>,<<1,3>>,<<2,4>>}", "gr": "TRUE", "flaps": "0"}
+    q, b = 1 << 30, -1
+    later = {"routers": 3, "origin": 0, "links": [[0, 1], [1, 2], [0, 2]], "events": [
+        {"kind": "down", "from": 0, "to": 2, "after": b}, {"kind": "withdraw", "after": q}, {"kind": "announce", "after": q},
+        {"kind": "up", "from": 0, "to": 2, "after": q}]}
+    assert tla.model_network(later) == {"routers": "{1,2,3}", "origin": "1", "links": "{<<1,2>>,<<2,3>>}",
+                                       "new": "{<<1,3>>}", "customers": "{}", "gr": "FALSE", "flaps": "2"}
+    for bad, why in [({**FINDING["instance"], "siblings": [[1, 2]]}, "no siblings"), ({**FINDING["instance"], "routers": 8}, "2 to 7"),
+                     ({**later, "events": [{"kind": "down", "from": 0, "to": 1, "after": q}]}, "only a link down"),
+                     ({**later, "events": [{"kind": "announce", "after": q}]}, "in turn")]:
+        with pytest.raises(ValueError, match=why):
+            tla.model_network(bad)
+    assert tla.model_modes(["obgp-rp", "bgp", "obgp-sp-pn"]) == ["obgp-sp", "obgp-rp", "obgp-sp-pn", "obgp-rp-pn"]
+    assert tla.model_modes(["bgp", "obgp-so-pn"]) == []
+
+
+def test_a_finding_is_checked_in_every_order_with_the_templates_of_the_newest_check(client, lab_files, monkeypatch):
+    from lab import simulate, simulation
+    monkeypatch.setattr(simulate, "search", lambda *a, **k: [FINDING])
+    search_id = simulation.run(4)["id"]
+    case_id = simulation.cases(simulation.search(search_id))[0]["id"]
+    with pytest.raises(ValueError, match="No model check brings"):
+        tla.from_case(search_id, case_id)
+    assert "Check in every order" in client.get(f"/simulation/{search_id}/{case_id}").text
+    src = tla.start({"OBGP.tla": "---- MODULE OBGP ----\n====\n", "MC.tla": "---- MODULE MC ----\n====\n", "cfg/a.cfg": "SPECIFICATION Spec\n",
+                     "network.tla.in": TLA_IN, "network.cfg.in": CFG_IN})
+    check_id = tla.from_case(search_id, case_id, by="test")
+    assert tla.from_case(search_id, case_id) == check_id  # one check per case
+    entry = tla.check(check_id)
+    assert entry["source"] == {"search": search_id, "case": case_id, "spec": src}
+    name = f"case{case_id}"
+    assert entry["configs"] == [f"cfg/{name}-obgp-rp-pn.cfg", f"cfg/{name}-obgp-rp.cfg"]
+    assert f"{name}_CP == {{<<1,2>>,<<1,3>>,<<2,4>>}}" in tla.file_text(check_id, "MC.tla")
+    cfg = tla.file_text(check_id, f"cfg/{name}-obgp-rp-pn.cfg")
+    assert 'PerNeighbor=TRUE Pruning="refresh"' in cfg and cfg.endswith(f"\\* network: {name}\n")
+    assert tla.file_text(check_id, "OBGP.tla").startswith("---- MODULE OBGP")
+    assert json.loads(tla.file_text(check_id, f"networks/{name}.json"))["names"] == ["1", "2", "3", "4"]
+    page = client.get(f"/simulation/{search_id}/{case_id}").text
+    assert "In the model" in page and "Open the model check" in page and f"config?name=cfg/{name}-obgp-rp.cfg" in page
+    assert f"/simulation/{search_id}/{case_id}" in client.get(f"/model-checks/{check_id}").text
+    assert client.post(f"/simulation/{search_id}/{case_id}/model-check", follow_redirects=False).headers["location"] == f"/model-checks/{check_id}"

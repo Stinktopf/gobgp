@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "macros.html" import icon, page_header, problem, star_button %}
+{% from "macros.html" import icon, page_header, problem, star_button, state_badge %}
 {% set f = example.finding %}
 {# The title and counts speak of one mode: the one chosen if it shows the problem, else the first that does. #}
 {% set named = right if right in per_mode else shown[0] %}
@@ -33,6 +33,9 @@
 {% call page_header("/simulation?search=" ~ search_id, "Simulation") %}
   <h1 class="text-2xl font-semibold tracking-tight first-letter:uppercase">{{ title.get(f.kind, f.detail) }}</h1>
   {{ star_button("case", search_id ~ "/" ~ finding_id, starred, "/simulation/" ~ search_id ~ "/" ~ finding_id, "this search", "star-title mr-auto") }}
+  {% if model.checks %}<a href="/model-checks/{{ model.checks[0].id }}" class="btn">Open the model check</a>
+  {% elif model.why %}<span class="btn pointer-events-auto cursor-not-allowed opacity-50" data-tip="{{ model.why }}" aria-disabled="true">Check in every order</span>
+  {% else %}<form method="post" action="/simulation/{{ search_id }}/{{ finding_id }}/model-check"><button class="btn" data-tip="TLC checks this network in every order of messages, in the modes the model has">Check in every order</button></form>{% endif %}
   <form method="post" action="/simulation/{{ search_id }}/{{ finding_id }}/lab"><button class="btn" data-tip="As an experiment on real routers, every mode, the simulator's prediction as checks">{{ "Open in the lab" if lab else "Play in the lab" }}</button></form>
 {% endcall %}
 {# Light by design: the title says what happens, one grey line why, then the map, which carries itself. #}
@@ -94,6 +97,28 @@
     </div>
   </div>
 </div>
+{% if model.checks %}{% set c = model.checks[0] %}
+{# The case in the model: TLC searched every order of messages, of the specification, not of GoBGP's code. #}
+<div id="model" class="card mt-4 overflow-x-auto">
+  <div class="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 pt-3 text-sm">
+    <p class="label">In the model</p>
+    <a href="/model-checks/{{ c.id }}" class="hit font-medium hover:underline">{{ c.id }}</a>
+    {% if c.state != "done" %}{{ state_badge(c.state) }}{% endif %}
+  </div>
+  <table class="list">
+    <thead><tr><th>Mode</th><th data-tip="Whether the simulator saw the problem in this mode">Simulator</th><th data-tip="TLC's verdict over every order of messages">TLC</th><th class="num hidden sm:table-cell" data-tip="Distinct states TLC found">States</th></tr></thead>
+    <tbody>
+    {% for r in model.rows %}
+      <tr onclick="location.href = '/model-checks/{{ c.id }}/config?name={{ r.cfg }}'"><td class="whitespace-nowrap"><a href="/model-checks/{{ c.id }}/config?name={{ r.cfg }}" class="font-mono">{{ r.mode }}</a></td>
+        <td class="{{ 'text-rose-700 dark:text-rose-300' if r.mode in per_mode else 'muted' }}">{{ "seen" if r.mode in per_mode else "–" }}</td>
+        <td>{% if r.current %}{{ state_badge("running") }}{% elif not r.result %}{% if c.state in ("running", "queued") %}{{ state_badge("queued") }}{% endif %}{% elif r.result.verdict == "ok" %}{{ state_badge("holds") }}{% elif r.result.verdict == "time" %}{{ state_badge("out of time") }}{% else %}{{ state_badge("violated") }} <span class="muted text-xs">{{ r.error }}</span>{% endif %}</td>
+        <td class="num muted hidden sm:table-cell">{{ "{:,}".format(r.result.states) if r.result and r.result.states is not none else "" }}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  <p class="muted px-4 pb-3 text-xs">Every order of messages, of the specification, not of GoBGP's code. The model numbers router r0 as 1, r1 as 2 and so on, and ties go to the lower number.</p>
+</div>
+{% endif %}
 {% if lab %}
 {# The case on real routers: per mode the runs and those that showed it. The lab cannot replay the simulator's order of messages. #}
 <div id="lab" class="card mt-4 overflow-x-auto">

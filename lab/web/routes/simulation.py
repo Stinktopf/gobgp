@@ -1,6 +1,8 @@
 """Simulation: searches of the simulator, their findings, and each finding
 replayed step by step, every mode at hand."""
 
+import re
+
 from fastapi import APIRouter, Form, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
@@ -321,10 +323,51 @@ def case(request: Request, search_id: str, finding_id: int, error: str = ""):
     right, left = (obgp[0], "bgp") if obgp else (found["modes"][0], "obgp-rp")
     lab = simulation.played(search_id, finding_id, found["case"]["kind"])
     starred = finding_id in simulation.stars(search_id)
-    return render(request, "simulation-case.html", nav="simulation", search_id=search_id, finding_id=finding_id, example=example, lab=lab,
+    return render(request, "simulation-case.html", model=_model(search_id, finding_id, found), nav="simulation", search_id=search_id, finding_id=finding_id, example=example, lab=lab,
                   shown=found["modes"], per_mode=found["case"]["per_mode"], label=simulation.modes_label(found["modes"]),
                   proof=found["case"]["proof"], examples=found["examples"], modes=simulation.MODES, left=left, right=right, error=error,
                   starred=starred, marks_on={"kind": "case", "name": f"{search_id}/{finding_id}"})
+
+
+def _violated(error: str) -> str:
+    """What TLC found violated, by name: an invariant, a temporal property, or its error as it is."""
+    if m := re.search(r"Invariant (\w+) is violated", error):
+        return m[1]
+    return "a temporal property" if "emporal" in error else error.removeprefix("Error: ").rstrip(".")
+
+
+def _model(search_id: str, case_id: int, found: dict) -> dict:
+    """The case in the model: its newest check with a verdict per mode, or why the model cannot take it."""
+    checks = tla.for_case(search_id, case_id)
+    why = None
+    if not checks:
+        try:
+            tla.model_network(found["case"]["instance"])
+            if not tla.model_modes(found["case"]["modes"]):
+                why = f"The model has none of the modes {', '.join(found['case']['modes'])}."
+            elif tla.spec_source() is None:
+                why = "No model check brings network.tla.in and network.cfg.in."
+        except ValueError as e:
+            why = str(e)
+    rows = []
+    if checks:
+        c = checks[0]
+        for m in tla.model_modes(found["case"]["modes"]):
+            cfg = f"cfg/case{case_id}-{m}.cfg"
+            r = (c.get("results") or {}).get(cfg)
+            rows.append({"mode": m, "cfg": cfg, "result": r, "current": c.get("current") == cfg,
+                         "error": _violated((r or {}).get("error", ""))})
+    return {"checks": checks, "rows": rows, "why": why}
+
+
+@router.post("/simulation/{search_id}/{finding_id}/model-check")
+def to_model(search_id: str, finding_id: int):
+    """Checks the case's network in every order with the newest specification that has network templates."""
+    try:
+        check_id = tla.from_case(search_id, finding_id, by="web interface")
+    except (LookupError, ValueError) as e:
+        return RedirectResponse(with_error(f"/simulation/{search_id}/{finding_id}", str(e)), status_code=303)
+    return RedirectResponse(f"/model-checks/{check_id}", status_code=303)
 
 
 @router.post("/simulation/{search_id}/{finding_id}/lab")

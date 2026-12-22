@@ -899,6 +899,22 @@ def simulation_to_lab(search_id: str, finding: int) -> dict:
     return {"experiment": name, "runs": Experiment.load(config.path(name)).runs_total()}
 
 
+@controlled(lambda search_id, finding, hours=tla.HOURS: f"check finding {finding} of the simulator search {search_id} in every order")
+def simulation_to_model(search_id: str, finding: int, hours: float = tla.HOURS) -> dict:
+    """Queues a model check of a finding's network in every order of messages, as Check in every order does: the
+    network fills network.tla.in and network.cfg.in of the newest check that brings them, once per mode of the finding
+    the model has and its pair with the other table mode, each at most hours. A finding with a check gets that one
+    back. The model takes one prefix, Gao-Rexford relations or none, up to 7 routers, a link down from the start
+    that comes up at rest and the origin withdrawing and announcing again: other networks are refused with the reason.
+    model_check tells the verdicts, the simulator's finding links to them."""
+    token = tokens.caller.get()
+    before = {c["id"] for c in tla.checks()}
+    check_id = tla.from_case(search_id, finding, hours, by=token["name"] if token else None)
+    if check_id not in before:
+        tokens.record(f"checked finding {finding} of the simulator search {search_id} in the model check {check_id}")
+    return {"check": check_id, "new": check_id not in before}
+
+
 @controlled(lambda name, yaml: f"save the experiment {name}")
 def save_experiment(name: str, yaml: str) -> dict:
     """Creates or replaces an experiment from its file, checked as the editor checks it.

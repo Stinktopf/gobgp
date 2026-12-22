@@ -375,13 +375,16 @@ def check_ended(entry: dict) -> None:
     color = {"done": COLORS["finished"], "failed": COLORS["failed"], "stopped": COLORS["stopped"]}.get(state)
     if color is None:
         return
-    ended = tla.summary(entry)
-    words = {"holds": "hold", "expected": "violated as expected", "unexpected": "unexpected", "time": "out of time", "left": "left"}
+    ended, expects = tla.summary(entry), bool(entry.get("expect"))
+    # Without a line \* expect: no violation was ruled out, so none is unexpected: a check of a case or topology tells
+    # what it found, and only a failure or a missed expectation calls everyone.
+    words = {"holds": "hold", "expected": "violated as expected", "unexpected": "unexpected" if expects else "violated",
+             "time": "out of time", "left": "left"}
     text = ", ".join(f"{n} {'holds' if k == 'holds' and n == 1 else words[k]}" for k, n in ended.items() if n) if state == "done" else entry.get("error") or "stopped by hand"
-    embed = {"title": f"Model check {state}", "color": color, "description": text[:4000]}
+    embed = {"title": f"Model check {state}", "color": color, "description": f"{tla.title_of(entry)}: {text}"[:4000]}
     if lab := load().get("lab"):
         embed["url"] = f"{lab.rstrip('/')}/model-checks/{entry['id']}"
-    send(embed, mention=state == "failed" or bool(ended.get("unexpected")))
+    send(embed, mention=state == "failed" or (expects and bool(ended.get("unexpected"))))
 
 
 def _statuses(dataset) -> str | None:

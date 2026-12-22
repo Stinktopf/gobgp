@@ -41,9 +41,10 @@
 {% set bar_title = "Configurations per mode" %}{% include "partials/bars.html" %}{% endif %}
 <div class="card overflow-x-auto lg:overflow-visible">
   <table class="list list-sticky" id="configs" data-groups="model-check" data-fixed>
-    <thead><tr><th>Configuration</th><th class="hidden sm:table-cell">Verdict</th><th class="num" data-tip="Distinct states TLC found">States</th><th class="num hidden sm:table-cell" data-tip="The longest path from a start to a state">Depth</th><th class="num hidden sm:table-cell">Time</th></tr></thead>
+    <thead><tr><th>Configuration</th><th class="hidden sm:table-cell">Verdict</th><th class="num" data-tip="Distinct states TLC found">States</th><th class="num hidden sm:table-cell" data-tip="The longest path from a start to a state">Depth</th><th class="num hidden sm:table-cell">Time</th>{% if tool_cols %}<th class="hidden md:table-cell" data-tip="The simulator, its sampled orders of messages with GoBGP's code">Simulator</th><th class="hidden md:table-cell" data-tip="Runs on real routers with a problem">Lab</th>{% endif %}</tr></thead>
+    {% set cols = 7 if tool_cols else 5 %}
     {% set waits = check.state in ("running", "queued") %}
-    {% for g in groups %}{% call group_body(g.name, 5, g.rows | length, g.name) %}
+    {% for g in groups %}{% call group_body(g.name, cols, g.rows | length, g.name) %}
       {% if g.network %}{% set n = g.network %}{% include "partials/tla-network.html" %}{% endif %}
       {% for r in g.rows %}
       <tr onclick="location.href = '{{ r.href }}'" data-item="{{ r.config }}" data-search="{{ r.config }} {{ r.mode }} {{ words.get(r.outcome, '') }}">
@@ -55,11 +56,13 @@
         <td class="num muted">{{ "{:,}".format(r.states) if r.states is not none else "" }}</td>
         <td class="num muted hidden sm:table-cell">{{ r.depth if r.depth is not none else "" }}</td>
         <td class="num muted hidden whitespace-nowrap sm:table-cell">{{ r.seconds | duration if r.seconds is not none else "" }}</td>
+        {% if tool_cols %}<td class="hidden whitespace-nowrap md:table-cell">{% if r.sim %}<span class="text-rose-700 dark:text-rose-300">{% if r.sim.orders %}in {{ r.sim.shown }} of {{ r.sim.orders }} orders{% else %}seen{% endif %}</span>{% elif r.sim_known %}<span class="muted">not seen</span>{% else %}<span class="muted">–</span>{% endif %}</td>
+        <td class="hidden whitespace-nowrap md:table-cell">{% if r.lab %}<a href="/results/{{ r.lab_name }}" onclick="event.stopPropagation()" class="hover:underline {{ 'font-semibold text-rose-700 dark:text-rose-300' if r.lab.seen else 'muted' }}">in {{ r.lab.seen }} of {{ r.lab.runs }} runs</a>{% else %}<span class="muted">–</span>{% endif %}</td>{% endif %}
       </tr>
       {% endfor %}
     {% endcall %}{% endfor %}
-    {% call group_body("Files", 5, files | length, "Files") %}
-      {% for f in files %}<tr onclick="location.href = '/model-checks/{{ check.id }}/file?name={{ f | urlencode }}'"><td colspan="5"><a href="/model-checks/{{ check.id }}/file?name={{ f | urlencode }}" class="font-mono text-sm">{{ f }}</a></td></tr>{% endfor %}
+    {% call group_body("Files", cols, files | length, "Files") %}
+      {% for f in files %}<tr onclick="location.href = '/model-checks/{{ check.id }}/file?name={{ f | urlencode }}'"><td colspan="{{ cols }}"><a href="/model-checks/{{ check.id }}/file?name={{ f | urlencode }}" class="font-mono text-sm">{{ f }}</a></td></tr>{% endfor %}
     {% endcall %}
   </table>
 </div>

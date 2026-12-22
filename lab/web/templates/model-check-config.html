@@ -5,26 +5,25 @@
 <script src="{{ static('cytoscape.min.js') }}" defer></script>
 <script src="{{ static('graph.js') }}" defer></script>
 <script src="{{ static('tla-networks.js') }}" defer></script>
-{% endif %}<script src="{{ static('seq.js') }}" defer></script>{% endblock %}
+{% endif %}{% if player %}<script src="{{ static('sim-map.js') }}" defer></script><script src="{{ static('simulation.js') }}" defer></script>{% endif %}<script src="{{ static('seq.js') }}" defer></script>{% endblock %}
 {% block content %}
 <p class="mb-2 flex flex-wrap gap-x-4 text-sm"><a href="/model-checks/{{ check.id }}" class="hit muted hover:text-slate-900 dark:hover:text-white">← {{ check.heading }}</a>{% if (check.source or {}).search %}<a href="/simulation/{{ check.source.search }}/{{ check.source.case }}" class="muted hover:underline">The finding in the simulator</a>{% elif (check.source or {}).topology %}<a href="/topologies/{{ check.source.topology }}" class="muted hover:underline">The topology in the lab</a>{% endif %}</p>
 <div class="mb-2 flex flex-wrap items-center gap-3">
   <h1 class="mr-auto min-w-0 text-2xl font-semibold tracking-tight">{{ headline }}</h1>
-  {% if playable %}<a href="/model-checks/{{ check.id }}/play?name={{ config | urlencode }}" class="btn" data-tip="TLC's order of messages, played with GoBGP's decision code on the simulator's map">Play in the simulator</a>{% endif %}
   {% if network %}<form method="post" action="/model-checks/{{ check.id }}/lab?name={{ config | urlencode }}"><button class="btn" data-tip="As an experiment on real routers, every mode, the lab's checks on every run">Play in the lab</button></form>{% endif %}
 </div>
 {% if why %}<p class="mb-2 max-w-3xl text-lg text-balance text-slate-600 dark:text-slate-400">{{ why }}</p>{% endif %}
-<p class="muted mb-6 text-sm" id="config-verdict"{% if live %} hx-get="/model-checks/{{ check.id }}/config?name={{ config | urlencode }}" hx-trigger="every 10s" hx-select="#config-verdict" hx-swap="outerHTML"{% endif %}>{% set facts = [] %}{% set _ = facts.append(label) %}{% if outcome is none %}{% set _ = facts.append(verdict) %}{% endif %}{% if result.states is not none %}{% set _ = facts.append("{:,}".format(result.states) ~ " states") %}{% endif %}{% if result.depth is not none %}{% set _ = facts.append("depth " ~ result.depth) %}{% endif %}{% if result.seconds is not none %}{% set _ = facts.append(result.seconds | duration) %}{% endif %}{{ facts | join(", ") }}.</p>
+<p class="muted mb-6 text-sm" id="config-verdict"{% if live %} hx-get="/model-checks/{{ check.id }}/config?name={{ config | urlencode }}" hx-trigger="every 10s" hx-select="#config-verdict" hx-swap="outerHTML"{% endif %}>{% set facts = [] %}{% set _ = facts.append(label) %}{% if outcome is none %}{% set _ = facts.append(verdict) %}{% endif %}{% if result.states is not none %}{% set _ = facts.append("{:,}".format(result.states) ~ " states") %}{% endif %}{% if result.depth is not none %}{% set _ = facts.append("depth " ~ result.depth) %}{% endif %}{% if result.seconds is not none %}{% set _ = facts.append(result.seconds | duration) %}{% endif %}{{ facts | join(", ") }}.{% if player and network %} {{ network.facts }}{% endif %}</p>
 {% if not trace %}{{ problem(result.error if outcome in ("expected", "unexpected") else "") }}{% endif %}
-{% if network %}<div class="card mb-4 flex flex-col items-center gap-4 p-4 sm:flex-row">
+{% if player %}<div class="mb-6">{% with mode=player.mode, example=player.example %}{% include "partials/model-player.html" %}{% endwith %}</div>
+{% elif network %}<div class="card mb-4 flex flex-col items-center gap-4 p-4 sm:flex-row">
   <div class="w-full shrink-0 sm:w-80"><div data-network="{{ network | tojson | forceescape }}" class="pointer-events-none h-48 w-full" role="img" aria-label="The network {{ network.name }}: {{ network.facts }}"></div></div>
   <div><p class="label mb-1">The network</p><p class="text-sm text-pretty">{{ network.facts }}</p></div>
 </div>{% endif %}
-{% if sequence %}<div class="card {{ "mb-4" if network_tools else "mb-6" }} p-4">
+{% if sequence and not player %}<div class="card mb-6 p-4">
   <p class="label mb-3">The steps</p>
   <div class="overflow-x-auto"><div data-seq="{{ sequence | tojson | forceescape }}" class="mx-auto w-fit"></div></div>
 </div>{% endif %}
-{% if network_tools %}<div class="mb-6 *:mt-0">{% with model=network_tools.model, ladder=network_tools.ladder, lab=network_tools.lab, case_href=network_tools.case_href, lab_tip=network_tools.lab_tip, sim_known=network_tools.sim_known %}{% include "partials/tools.html" %}{% endwith %}</div>{% endif %}
 <table class="list card mb-6" data-groups="model-check-config" data-fixed data-folded="output,config{{ ',states' if sequence }}">
   {% if trace %}{% call group_body("states", 1, trace | length, "TLC's states") %}
   {% for st in trace %}<tr class="static"><td class="text-sm">

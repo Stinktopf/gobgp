@@ -3,6 +3,7 @@ replayed step by step, every mode at hand."""
 
 import json
 import re
+from urllib.parse import quote
 
 from fastapi import APIRouter, Form, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
@@ -215,8 +216,19 @@ def model_check(request: Request, check_id: str, error: str = ""):
     except LookupError:
         spec_from = None
     bars = bars if any(b["total"] > 1 for b in bars) else []  # one configuration per mode: the table says it
+    tool_cols = False  # per mode what the simulator saw in its orders and the lab in its runs, beside TLC's verdict
+    for topology, rows in groups.items():
+        t = network_tools(check_id, networks[topology]["name"]) if topology in networks else None
+        if not t:
+            continue
+        by = {r["mode"]: r for r in t["ladder"]}
+        known = bool(t["case_href"] or t["sim_known"])
+        for r in rows:
+            got = by.get(r["mode"]) or {}
+            r.update(sim=got.get("sim"), sim_known=known, lab=got.get("lab"), lab_name=t["lab"][0]["name"] if t["lab"] else None)
+            tool_cols = tool_cols or bool(known or r["sim"] or r["lab"])
     return render(request, "model-check.html", nav="model-checks", check=entry, error=error, files=tla.files(check_id), spec_from=spec_from,
-                  groups=[{"name": topology_names.display(k), "rows": v, "network": networks.get(k)} for k, v in groups.items()], bars=bars,
+                  groups=[{"name": topology_names.display(k), "rows": v, "network": networks.get(k)} for k, v in groups.items()], bars=bars, tool_cols=tool_cols,
                   **_archive_context("check", check_id))
 
 
@@ -248,9 +260,8 @@ def model_check_config(request: Request, check_id: str, name: str):
     return render(request, "model-check-config.html", nav="model-checks", check=entry, config=name, expect=expect, outcome=outcome, live=live,
                   verdict=verdict, result={"states": None, "depth": None, "seconds": None, "error": None, **result},
                   label=tla.config_label(check_id, name) or name.removeprefix("cfg/").removesuffix(".cfg"), log=(log := tla.log(check_id, name, 4000)), trace=tla.trace(log),
-                  cfg=tla.readable(tla.file_text(check_id, name)) if name in tla.files(check_id) else "", network=(network := tla.network(check_id, name)),
-                  network_tools=network_tools(check_id, network["name"]) if network else None,
-                  playable=tla.playable(check_id, name) is None, sequence=tla.sequence(check_id, name) if outcome in ("expected", "unexpected") else None,
+                  cfg=tla.readable(tla.file_text(check_id, name)) if name in tla.files(check_id) else "", network=tla.network(check_id, name),
+                  player=_player(check_id, name), sequence=tla.sequence(check_id, name) if outcome in ("expected", "unexpected") else None,
                   headline=_headline(outcome, result, live), why=_why(outcome, result, expect, len(tla.trace(log)) if outcome in ("expected", "unexpected") else 0))
 
 
@@ -274,24 +285,20 @@ def _why(outcome: str | None, result: dict, expect: str | None, states: int) -> 
     return ""
 
 
-@router.get("/model-checks/{check_id}/play", response_class=HTMLResponse)
-def model_play(request: Request, check_id: str, name: str = ""):
-    """A configuration's counterexample on the simulator's map, played with GoBGP's decision code."""
-    try:
-        entry = tla.check(check_id)
-    except LookupError as e:
-        raise HTTPException(404, str(e)) from None
-    if name not in entry["configs"]:
-        raise HTTPException(404, f"Model check {check_id} has no configuration {name}.")
-    if why := tla.playable(check_id, name):
-        return RedirectResponse(with_error(f"/model-checks/{check_id}/config?name={name}", why), status_code=303)
+def _player(check_id: str, name: str) -> dict | None:
+    """What the player on a configuration's page needs, None without a counterexample to play."""
+    if tla.playable(check_id, name) is not None:
+        return None
     text = tla.file_text(check_id, name)
     net = json.loads(tla.file_text(check_id, f"networks/{tla.NETWORK.search(text)[1]}.json"))
-    inst = {k: v for k, v in net.items() if k != "numbers"}
-    return render(request, "model-play.html", nav="model-checks", check=entry, config=name, mode=tla.MODE.search(text)[1],
-                  label=tla.config_label(check_id, name) or name.removeprefix("cfg/").removesuffix(".cfg"), names=net.get("names") or [],
-                  example={"instance": inst, "finding": {"kind": "model", "mode": tla.MODE.search(text)[1], "detail": ""}},
-                  sequence=tla.sequence(check_id, name))
+    mode = tla.MODE.search(text)[1]
+    return {"mode": mode, "example": {"instance": {k: v for k, v in net.items() if k != "numbers"}, "finding": {"kind": "model", "mode": mode, "detail": ""}}}
+
+
+@router.get("/model-checks/{check_id}/play")
+def model_play(check_id: str, name: str = ""):
+    """The player stands on the configuration's page: an older link goes there."""
+    return RedirectResponse(f"/model-checks/{check_id}/config?name={quote(name)}#play", status_code=303)
 
 
 @router.get("/model-checks/{check_id}/play/trace")

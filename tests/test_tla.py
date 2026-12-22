@@ -436,18 +436,19 @@ def test_a_counterexample_plays_on_the_simulators_map(client, lab_files, monkeyp
     cfg = "cfg/line.cfg"
     check_id = tla.start({"MC.tla": "---- MODULE MC ----\n====\n", "networks/line.json": json.dumps({"routers": 3, "origin": 0, "links": [[0, 1], [1, 2]], "names": ["1", "2", "3"]}),
                           cfg: "SPECIFICATION Spec\n\\* network: line\n\\* mode: obgp-rp\n\\* deliveries: inbox\n"})
-    assert "Play in the simulator" not in client.get(f"/model-checks/{check_id}/config?name={cfg}").text  # no counterexample yet
+    assert "data-trace=" not in client.get(f"/model-checks/{check_id}/config?name={cfg}").text  # no counterexample yet
     tla._update(check_id, results={cfg: {"verdict": "failed", "states": 3, "depth": 3, "seconds": 1, "error": "Error: Invariant ReachAtRest is violated."}})
     tla.out_path(check_id, cfg).parent.mkdir(parents=True, exist_ok=True)
     tla.out_path(check_id, cfg).write_text(TRACE)
-    assert "Play in the simulator" in client.get(f"/model-checks/{check_id}/config?name={cfg}").text
+    assert "data-trace=" in client.get(f"/model-checks/{check_id}/config?name={cfg}").text  # the player on the page
     got = {}
     monkeypatch.setattr(simulate, "trace", lambda inst, mode: got.update(inst=inst, mode=mode) or
                         {"steps": [{"kind": "update", "path": [65001]}, {"kind": "update", "path": [65002, 65001]}], "result": {"best": [[], [65001], [65002, 65001]]}})
     played = client.get(f"/model-checks/{check_id}/play/trace?name={cfg}").json()
     assert got["mode"] == "obgp-rp" and got["inst"]["order"][1] == {"kind": "deliver", "from": 1, "to": 2} and "names" not in got["inst"]
     assert played["verdict"]["agree"] and played["verdict"]["label"] == "Model and code agree"
-    assert "data-trace=" in client.get(f"/model-checks/{check_id}/play?name={cfg}").text
+    old = client.get(f"/model-checks/{check_id}/play?name={cfg}", follow_redirects=False)
+    assert old.status_code == 303 and old.headers["location"] == f"/model-checks/{check_id}/config?name=cfg/line.cfg#play"
     seq = tla.sequence(check_id, cfg)
     assert seq["names"] == ["1", "2", "3"] and [x["label"] for x in seq["steps"]] == ["1", "2→1"]
     assert seq["end"] == "ReachAtRest is false here"
@@ -460,10 +461,11 @@ def test_a_counterexample_plays_on_the_simulators_map(client, lab_files, monkeyp
     experiment = lab_config.Experiment.load(lab_config.path(made))
     assert experiment.topologies == [made] and "obgp-rp" in [v.name for v in experiment.variants] and f"/model-checks/{check_id}/config" in experiment.description
     assert tla.to_lab(check_id, cfg) == made and "Play in the lab" in client.get(f"/model-checks/{check_id}/config?name={cfg}").text
-    # The lab's name leads back to the check and its network, the configuration page shows the network in every tool.
+    # The lab's name leads back to the check and its network. Without a run or an order seen, the check's page has no tool columns.
     assert tla.from_lab(made) == (check_id, "line") and tla.from_lab("tla-zz-line") is None and tla.from_lab("sim-1-0") is None
-    page = client.get(f"/model-checks/{check_id}/config?name={cfg}").text
-    assert 'id="tools"' in page and "Play its counterexample" in page and "Runs on real routers with a problem" in page
+    page = client.get(f"/model-checks/{check_id}").text
+    assert ">Simulator</th>" not in page
+    assert 'id="tools"' not in client.get(f"/model-checks/{check_id}/config?name={cfg}").text
     # Without a line \* deliveries: the diagram takes the variable that holds queues of messages.
     assert tla._deliveries("", TRACE.replace("/\\ inbox", "/\\ rib = << <<<<>>>> >>\n/\\ inbox", 1)) == "inbox" and tla._deliveries("\\* deliveries: q\n", TRACE) == "q"
 
@@ -501,7 +503,7 @@ def test_a_topology_is_checked_in_bgp_with_its_own_module_and_in_every_mode_of_o
                                                  "cfg/bad-gadget-obgp-rp.cfg": {"verdict": "ok"}})
     assert tla.summary(tla.check(check_id))["expected"] == 1 and tla.summary(tla.check(check_id))["unexpected"] == 0
     config = client.get(f"/model-checks/{check_id}/config", params={"name": "cfg/bad-gadget-bgp.cfg"}).text
-    assert "in 16 of 20 orders" in config and "BAD GADGET, bgp" in config and "The topology bad-gadget, 9 configurations" in client.get("/model-checks").text
+    assert "in 16 of 20 orders" in client.get(f"/model-checks/{check_id}").text and "BAD GADGET, bgp" in config and "The topology bad-gadget, 9 configurations" in client.get("/model-checks").text
     assert "Check in the model" in client.get("/topologies/bad-gadget").text and "Check in the model" not in client.get("/topologies/noble-eu").text
     with pytest.raises(ValueError, match="names the module X"):
         tla.start({"MC.tla": "---- MODULE MC ----\n====\n", "cfg/a.cfg": "SPECIFICATION Spec\n\\* spec: X\n"})

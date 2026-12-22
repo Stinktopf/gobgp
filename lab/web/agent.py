@@ -835,7 +835,7 @@ def model_check_file(check_id: str, name: str) -> dict:
 
 def model_check_play(check_id: str, config: str) -> dict:
     """A configuration's counterexample played by the simulator with GoBGP's decision code in TLC's order of messages,
-    as Play in the simulator shows it: whether model and code agree, else the first step where they part, with what
+    as the configuration's page plays it: whether model and code agree, else the first step where they part, with what
     each delivered there. Needs \\* network:, \\* mode: and \\* deliveries: in the configuration. Routers as the
     simulator names them, r0 for the network's first."""
     played = tla.play(check_id, config)

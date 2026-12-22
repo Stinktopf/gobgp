@@ -150,7 +150,7 @@
 
 {# A group of a table: its heading row, then the rows of its items. #}
 {% macro group_body(name, columns, count=0, title=none) -%}
-<tbody data-group="{{ name }}"><tr class="group-head"><td colspan="{{ columns }}">{{ group_toggle(name, count, title) }}</td></tr>{{ caller() if caller else "" }}</tbody>
+<tbody data-group="{{ name }}" id="group-{{ name }}" class="scroll-mt-28"><tr class="group-head"><td colspan="{{ columns }}">{{ group_toggle(name, count, title) }}</td></tr>{{ caller() if caller else "" }}</tbody>
 {%- endmacro %}
 
 {# Where an item dropped makes a new group, and the empty group it becomes. #}

@@ -1,0 +1,17 @@
+{# Horizontal stacked bars, one per row: label, segments of counts, total. bars: [{label, href, parts: [{key, n}]}],
+   colors and words by key. The one picture at the top of a check or a search: how often each outcome came. #}
+{% set most = bars | map(attribute="total") | max if bars else 1 %}
+<div class="card mb-4 p-4">
+  <ul class="space-y-1.5 text-sm">
+    {% for b in bars %}
+    <li><a href="{{ b.href }}" class="group grid grid-cols-[minmax(5rem,9rem)_1fr_auto] items-center gap-3">
+      <span class="truncate font-mono text-xs group-hover:underline">{{ b.label }}</span>
+      <span class="flex h-4 overflow-hidden rounded" style="width: {{ (100 * b.total / most) | round(1) }}%">
+        {% for p in b.parts if p.n %}<span class="{{ bar_colors[p.key] }} h-full" style="flex: {{ p.n }}" data-tip="{{ p.n }} {{ bar_words[p.key] }}"></span>{% endfor %}
+      </span>
+      <span class="muted w-8 text-right text-xs tabular-nums">{{ b.total }}</span>
+    </a></li>
+    {% endfor %}
+  </ul>
+  <p class="muted mt-3 flex flex-wrap gap-x-4 gap-y-1 text-xs">{% for k in bar_keys if bars | map(attribute="parts") | sum(start=[]) | selectattr("key", "equalto", k) | selectattr("n") | list %}<span class="inline-flex items-center gap-1.5"><span class="{{ bar_colors[k] }} size-2.5 rounded-sm"></span>{{ bar_words[k] }}</span>{% endfor %}</p>
+</div>

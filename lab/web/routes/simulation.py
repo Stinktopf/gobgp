@@ -40,7 +40,14 @@ def area(request: Request, search: str = "", error: str = "", tab: str = ""):
         if not groups or groups[-1]["kind"] != p["kind"]:
             groups.append({"kind": p["kind"], "problems": []})
         groups[-1]["problems"].append(p)
-    return render(request, "simulation.html", nav="simulation", searches=every, current=current, groups=groups, error=error,
+    side = lambda p: "both" if any(m.startswith("bgp") for m in p["modes"]) and any(m.startswith("obgp") for m in p["modes"]) else "bgp" if p["modes"][0].startswith("bgp") else "obgp"
+    bars = []
+    for p in found:  # cases per kind, by the side of BGP and OBGP they come in
+        if not bars or bars[-1]["label"] != p["kind"]:
+            bars.append({"label": p["kind"], "href": f"#group-{p['kind']}", "total": 0, "parts": [{"key": k, "n": 0} for k in ("bgp", "obgp", "both")]})
+        bars[-1]["total"] += len(p["examples"])
+        next(x for x in bars[-1]["parts"] if x["key"] == side(p))["n"] += len(p["examples"])
+    return render(request, "simulation.html", nav="simulation", searches=every, current=current, groups=groups, error=error, bars=bars if len(bars) > 1 else [],
                   search_notes=marks.counts("search"), case_notes=marks.counts("case"),
                   marks_on={"kind": "search", "name": current["id"]} if current else None,
                   remote=[line for line in archive.items_index("search") if line["name"] not in {s["id"] for s in every}],
@@ -171,11 +178,15 @@ def model_check(request: Request, check_id: str, error: str = ""):
             "depth": result.get("depth"), "seconds": result.get("seconds"),
             "current": c == entry.get("current") and entry["state"] == "running",
             "href": f"/model-checks/{check_id}/config?name={c}"})
+    order = ("holds", "expected", "unexpected", "time", None)
+    bars = [{"label": k, "href": f"#group-{k}", "total": len(v),
+             "parts": [{"key": o or "left", "n": sum(r["outcome"] == o for r in v)} for o in order]} for k, v in groups.items()]
     networks = {}  # per group the network its first configuration with one names
     for c, n in tla.networks(check_id, entry["configs"]).items():
         networks.setdefault(tla.topology_of(c), n)
     return render(request, "model-check.html", nav="model-checks", check=entry, error=error, files=tla.files(check_id),
-                  groups=[{"name": k, "rows": v, "network": networks.get(k)} for k, v in groups.items()], **_archive_context("check", check_id))
+                  groups=[{"name": k, "rows": v, "network": networks.get(k)} for k, v in groups.items()], bars=bars if len(bars) > 1 else [],
+                  **_archive_context("check", check_id))
 
 
 @router.get("/model-checks/{check_id}/state")

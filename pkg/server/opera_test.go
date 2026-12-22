@@ -815,7 +815,7 @@ func operaHistory(r *operaRouter) (a, b, c, q *peer) {
 
 var operaPrunings = []table.Pruning{table.PruneOff, table.PruneSoft, table.PruneHard, table.PruneRefresh}
 
-// proofs.md, Section 9: answering a route refresh changes no table, the
+// Answering a route refresh changes no table, the
 // main one included, also while a table waits after a policy change.
 func TestOperaRefreshAnswerChangesNoTable(t *testing.T) {
 	answer := func(r *operaRouter, peers []*peer, name string) {
@@ -848,7 +848,7 @@ func TestOperaRefreshAnswerChangesNoTable(t *testing.T) {
 	answer(r, []*peer{a, b, q}, "waiting")
 }
 
-// proofs.md, Lemma 1 at a session start: the table built for a neighbor that
+// At a session start, the table built for a neighbor that
 // comes up holds what its policy lets through of the current paths, also
 // those hard pruning took out of the other tables.
 func TestOperaTableOfANewNeighborHoldsTheCurrentPaths(t *testing.T) {
@@ -952,7 +952,7 @@ func TestOperaSyncWithdrawsWhenTheNewExportNamesTheNeighbor(t *testing.T) {
 }
 
 // Listing what a neighbor gets changes no table: only a re-evaluation that
-// also sends does (proofs.md, Section 9).
+// also sends does.
 func TestOperaListingTheAdjRibOutChangesNoTable(t *testing.T) {
 	r := newOperaRouter(t, table.OperaOptions{Enabled: true, PerNeighbor: true})
 	a, q := r.peer("10.0.1.1", 1), r.peer("10.0.1.4", 4)

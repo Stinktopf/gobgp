@@ -15,7 +15,7 @@
 {{ lead("Commits measured against their baseline, and where the routers spend their CPU.") }}
 <div class="card overflow-x-auto lg:overflow-visible">
   <table class="list list-sticky" id="benchmarks">
-    <thead><tr><th>Result</th><th class="hidden sm:table-cell">Kind</th><th>Verdict</th><th class="num hidden sm:table-cell">Started</th><th></th></tr></thead>
+    <thead><tr><th>Result</th><th class="hidden sm:table-cell">Kind</th><th class="hidden sm:table-cell">Verdict</th><th class="num hidden sm:table-cell">Started</th><th></th></tr></thead>
     <tbody>
     {% for i in items %}{% set d = i.dataset %}
       <tr onclick="location.href = '/benchmark/{{ d.name }}'" data-search="{{ i.title }} {{ d.name }} {{ d.experiment.description }}">
@@ -26,7 +26,7 @@
           </div></div>
         </td>
         <td class="muted hidden whitespace-nowrap sm:table-cell" data-tip="{{ 'Commits against each other, a verdict per mode' if i.kind == 'benchmark' else 'A result with CPU profiles, its variants side by side' }}">{{ "Benchmark" if i.kind == "benchmark" else "Profiled" }}</td>
-        <td class="sm:min-w-56">
+        <td class="hidden sm:table-cell sm:min-w-56">
           {% if i.verdicts %}
           {# One count per verdict, not a mark per mode: it stays short however many modes a benchmark has. #}
           <span>{% for v, modes in i.verdict_counts %}<span class="whitespace-nowrap {{ bc.TEXT[bc.tone(v)] }}" data-tip="{{ modes | join(', ') }}">{{ modes | length }} {{ v }}</span>{{ ", " if not loop.last }}{% endfor %}</span>

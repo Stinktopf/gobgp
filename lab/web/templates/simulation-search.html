@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "macros.html" import list_header, problem, state_badge, group_body, icon, star_button %}
+{% from "macros.html" import list_header, problem, state_badge, group_body, icon, star_button, archived_tag %}
 {% set titles = {
   "starred": "Starred",
   "unreachable": "Routers lose a prefix that BGP reaches",
@@ -38,7 +38,7 @@
   {% endif %}
 {% endcall %}
 {{ problem(error) }}
-<p class="muted mb-4 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm">{% if current.state != "done" %}{{ state_badge(current.state) }}{% elif current.archived %}<span class="tag tag-accent" data-tip="Frozen with a manifest of every file">archived</span>{% endif %}<span>{% if current.tables == "both" %}One table and per neighbor{% elif current.tables %}Tables per neighbor{% else %}One table{% endif %}, {{ current.seeds }} message orders{% if current.transient %}, the way to rest{% endif %}.{% if current.state == "done" %} {{ problems }} {{ "problem" if problems == 1 else "problems" }} in {{ cases }} {{ "case" if cases == 1 else "cases" }}.{% endif %} Started {{ current.started | created }}.</span></p>
+<p class="muted mb-4 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm">{% if current.state != "done" %}{{ state_badge(current.state) }}{% elif current.archived %}{{ archived_tag() }}{% endif %}<span>{% if current.tables == "both" %}One table and per neighbor{% elif current.tables %}Tables per neighbor{% else %}One table{% endif %}, {{ current.seeds }} message orders{% if current.transient %}, the way to rest{% endif %}.{% if current.state == "done" %} {{ problems }} {{ "problem" if problems == 1 else "problems" }} in {{ cases }} {{ "case" if cases == 1 else "cases" }}.{% endif %} Started {{ current.started | created }}.</span></p>
 {% if current.state in ("running", "queued") %}
 <div class="card p-6 text-sm"><p class="mb-3">{{ "The search runs" if current.state == "running" else "The search is queued" }}. Its problems show here once it is done.</p>{{ search_progress(current) }}</div>
 {% elif current.state in ("failed", "stopped") %}

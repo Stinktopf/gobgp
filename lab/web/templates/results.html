@@ -29,12 +29,12 @@
         <td class="w-full max-w-0 sm:w-auto sm:max-w-md">
           <div class="flex items-center gap-2 sm:w-80 lg:w-96">{{ star_button("result", r.name, r.name in starred, "/results?show=" ~ show, "the results") }}<div class="min-w-0 flex-1">
           <a href="/results/{{ r.name }}" class="flex items-center gap-2">
-            <span class="item-name min-w-0 max-sm:whitespace-normal max-sm:[overflow-wrap:anywhere]">{{ r.name }}</span>
-            {% if r.state != "private" %}{{ visibility_tag(r) }}{% endif %}
+            <span class="item-name min-w-0 truncate" data-tip="{{ r.name }}">{{ r.name }}</span>
+            {% if r.state != "private" %}<span class="max-sm:hidden">{{ visibility_tag(r) }}</span>{% endif %}
             {% if notes.get(r.name) %}<span class="note-count" data-tip="Open notes">{{ icon("note") }}{{ notes[r.name] }}</span>{% endif %}
           </a>
           {# What it is about, the same on every row: the description of its experiment, or else when it started. #}
-          <span class="item-note" {% if e.description %}data-tip="{{ e.description }}"{% endif %}>
+          <span class="item-note max-sm:block max-sm:truncate" {% if e.description %}data-tip="{{ e.description }}"{% endif %}>
             {% if e.description %}{{ e.description }}{% else %}Started {{ created(r.meta.created, "full") }}{% endif %}{% if s.errors %}, <span class="text-rose-700 dark:text-rose-300">{{ s.errors }} with errors</span>{% endif %}</span>
           </div></div>
         </td>

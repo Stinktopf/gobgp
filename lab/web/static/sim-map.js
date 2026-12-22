@@ -13,6 +13,18 @@
   let NAMES = null;  // the network's own names of its routers, else r and the index
   const r = (x) => { const n = NAMES?.[x]; return n === undefined ? `r${x}` : /^\d+$/.test(n) ? `router ${n}` : n; };
   const short = (x) => NAMES?.[x] ?? `r${x}`;  // on a card or a belt, where a sentence's router 4 is 4
+  // On a chip, at most 30 px wide: a name of up to three characters, else its shortest prefix of two or three that no other name starts with,
+  // else its first three. The full name shows on hover.
+  let CHIP = null;
+  const chipNames = (names) => names.map((n) => {
+    n = String(n);
+    if (n.length <= 3) return n;
+    for (let k = 2; k <= 3; k++) {
+      const p = n.slice(0, k).toLowerCase();
+      if (!names.some((m) => m !== n && String(m).toLowerCase().startsWith(p))) return n.slice(0, k);
+    }
+    return n.slice(0, 3);
+  });
   const mix = (c, f) => { const n = parseInt(c.slice(1), 16), m = (v) => Math.round(v + (255 - v) * f); return "#" + [n >> 16, (n >> 8) & 255, n & 255].map((v) => m(v).toString(16).padStart(2, "0")).join(""); };
   const tint = (c, a) => c + Math.round(a * 255).toString(16).padStart(2, "0");
   // A color light enough to read on the dark bubble.
@@ -424,6 +436,7 @@
 
   function mount(parts, inst, T) {
     NAMES = inst.names || null;
+    CHIP = NAMES ? chipNames(NAMES) : null;
     if (current) current.destroy();
     const svg = parts.svg, m = model(inst, T);
     const {
@@ -448,9 +461,9 @@
     // A chip in a path: the router of that AS, the letter of its frame for an AS of several routers or a confederation,
     // "ext" for an AS outside the network. {rs: x}: the route server it passed, an outline that is no hop.
     function chipOf(a) {
-      if (a && a.rs !== undefined) return { text: r(a.rs), color: C.role, outline: true };
+      if (a && a.rs !== undefined) return { text: CHIP?.[a.rs] ?? short(a.rs), title: r(a.rs), color: C.role, outline: true };
       const rs = routersOf(a);
-      if (rs.length === 1) return { text: r(rs[0]), color: hue(rs[0]) };
+      if (rs.length === 1) return { text: CHIP?.[rs[0]] ?? short(rs[0]), title: r(rs[0]), color: hue(rs[0]) };
       const g = groupOf(a);
       if (g) return { text: g.letter, color: C.group };
       return { text: "ext", color: C.faint };
@@ -484,6 +497,7 @@
         el("rect", { x: x0 + j * cw + (c.outline ? 1 : 0), y: y + (c.outline ? 1 : 0), width: cw - 2 - (c.outline ? 2 : 0), height: c.outline ? 18 : 20, rx: 4,
           fill: c.outline ? C.card : c.color, stroke: c.outline ? c.color : "none", "stroke-width": 1.5 }, g);
         el("text", { x: x0 + j * cw + (cw - 2) / 2, y: y + 14.5, "text-anchor": "middle", "font-size": cw < 23 ? 12.5 : 13.5, "font-weight": 700, fill: c.outline ? c.color : "#fff" }, g).textContent = c.text;
+        if (c.title) el("title", {}, g.lastChild).textContent = c.title;
       });
     }
 

@@ -15,7 +15,12 @@
     const used = [];
     for (const s of d.steps) for (const r of [s.from, s.to]) if (r !== undefined && r !== null && !used.includes(r)) used.push(r);
     for (let i = 0; i < d.names.length; i++) if (!used.includes(i)) used.push(i);
-    const W = 112, H = 40, top = 52, pad = 12, col = new Map(used.map((r, k) => [r, pad + W / 2 + k * W]));
+    // Lanes wide enough that each label fits between its lanes and each name in its box, about 7 px a character.
+    const idx = new Map(used.map((r, k) => [r, k]));
+    const fits = d.steps.filter((s) => s.kind !== "event" && s.label && s.from !== s.to)
+      .map((s) => (String(s.label).length * 7 + 16) / Math.abs(idx.get(s.to) - idx.get(s.from)));
+    const W = Math.ceil(Math.max(112, ...used.map((r) => String(d.names[r]).length * 8.5 + 32), ...fits));
+    const H = 40, top = 52, pad = 12, col = new Map(used.map((r, k) => [r, pad + W / 2 + k * W]));
     const rows = d.steps.length + (d.end ? 1 : 0), width = pad * 2 + W * used.length, height = top + rows * H + 56;
     const svg = el("svg", { viewBox: `0 0 ${width} ${height}`, width, height, class: "seq", role: "img", "aria-label": "Sequence of messages" });
     const defs = el("defs", {}, svg), m = el("marker", { id: "seq-head", viewBox: "0 0 10 10", refX: 9, refY: 5, markerWidth: 7, markerHeight: 7, orient: "auto-start-reverse" }, defs);
